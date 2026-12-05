@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 
 // The app keeps its port in its data folder, so projects (stored by the page, per port) stay where they are.
-const dataFolder = () =>
+export const dataFolder = () =>
   process.env.DINOCTOR_HOME ||
   (process.platform === "win32" ? path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Dinoctor") : process.platform === "darwin" ? path.join(os.homedir(), "Library", "Application Support", "Dinoctor") : path.join(os.homedir(), ".config", "Dinoctor"));
 
@@ -83,10 +83,8 @@ export const api = async (method, route, body, timeoutMs = 120000) => {
 };
 
 // Runs a tool inside the open Dinoctor window (src/picker/agent/).
-export const page = async (tool, args = {}) => {
-  const res = await api("POST", "/api/agent/call", { tool, args }, 11 * 60 * 1000).catch((e) => {
-    throw e;
-  });
+export const page = async (tool, args = {}, timeoutMs = 11 * 60 * 1000) => {
+  const res = await api("POST", "/api/agent/call", { tool, args }, timeoutMs);
   return res.value;
 };
 
