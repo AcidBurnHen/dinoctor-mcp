@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { page } from "../src/connect.mjs";
-import { awaitEngineOutput, awaitStartup, browserCandidates, copyEngineDirectory, findEngine, prepareEngineWorkspace, projectArguments, retryEngineBind, windowsTaskkill, workerEnvironment } from "../src/headless.mjs";
+import { awaitEngineOutput, awaitStartup, browserCandidates, copyEngineDirectory, findEngine, isEngineBindConflict, prepareEngineWorkspace, projectArguments, retryEngineBind, windowsTaskkill, workerEnvironment } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -178,4 +178,11 @@ test("style-builder settings and job state follow their headless project", () =>
   const second = workerEnvironment("/engines/0.4.10", "/projects/two", "/workers/two/tmp");
   assert.equal(first.SCENE_BUILDER_HOME, path.join("/projects/one", "style-builder"));
   assert.equal(second.SCENE_BUILDER_HOME, path.join("/projects/two", "style-builder"));
+});
+
+test("both engine bind diagnostics identify only the worker's port", () => {
+  assert.equal(isEngineBindConflict("Step: starting\r\nDinoctor is already running at http://localhost:37182\r\n", 37182), true);
+  assert.equal(isEngineBindConflict("Another program is using port 37182, choose another.\n", 37182), true);
+  assert.equal(isEngineBindConflict("Dinoctor is already running at http://localhost:371823\n", 37182), false);
+  assert.equal(isEngineBindConflict("Dinoctor: http://localhost:37182\n", 37182), false);
 });

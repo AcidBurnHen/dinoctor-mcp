@@ -81,6 +81,12 @@ export async function retryEngineBind(start, signal) {
   }
 }
 
+export function isEngineBindConflict(output, port) {
+  return output.split(/\r?\n/).some(line =>
+    line === `Dinoctor is already running at http://localhost:${port}` ||
+    line.startsWith(`Another program is using port ${port},`));
+}
+
 function launch(command, args, { cwd, env }) {
   const child = spawn(command, args, {
     cwd, env, windowsHide: true, detached: process.platform === "darwin", stdio: ["ignore", "pipe", "pipe"],
@@ -268,7 +274,7 @@ export async function startHeadless(projectPath, signal) {
         await awaitEngineOutput(engine, candidate, signal);
       } catch (error) {
         signal.throwIfAborted();
-        if (engine.child.exitCode !== null && engine.output().includes(`Another program is using port ${candidate},`)) {
+        if (engine.child.exitCode !== null && isEngineBindConflict(engine.output(), candidate)) {
           await stop(engine);
           engine = undefined;
           error.code = "EADDRINUSE";
