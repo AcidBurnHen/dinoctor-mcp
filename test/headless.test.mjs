@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { page } from "../src/connect.mjs";
 import { createHeadlessSession } from "../src/headless-session.mjs";
-import { awaitEngineOutput, awaitStartup, browserCandidates, copyEngineDirectory, findEngine, isEngineBindConflict, prepareEngineWorkspace, projectArguments, projectSavePath, retryEngineBind, windowsTaskkill, workerEnvironment } from "../src/headless.mjs";
+import { awaitEngineOutput, awaitStartup, browserCandidates, cachedEngineWorkspace, copyEngineDirectory, findEngine, isEngineBindConflict, prepareEngineWorkspace, projectArguments, projectSavePath, retryEngineBind, windowsTaskkill, workerEnvironment } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -241,4 +241,30 @@ test("cancelling one waiter preserves startup for another live request", async (
   finishStartup(worker);
   assert.equal(await waiting, worker);
   await session.close();
+});
+
+test("renderer workspace paths and source timestamps survive a reconnect and follow build updates", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dinoctor-engine-cache-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "installed", "0.4.10");
+  const data = path.join(root, "project", "data");
+  const { signal } = new AbortController();
+  for (const folder of [path.join(source, "src"), path.join(source, "node_modules"), data]) await mkdir(folder, { recursive: true });
+  await writeFile(path.join(source, "src", "sample.ts"), "original");
+  assert.equal(await cachedEngineWorkspace(source, data, signal), undefined);
+  await writeFile(path.join(source, "build-id"), "build 1");
+
+  const first = await cachedEngineWorkspace(source, data, signal);
+  const scene = path.join(first, "src", "sample.ts");
+  const firstTimestamp = (await stat(scene)).mtimeMs;
+  assert.equal(await cachedEngineWorkspace(source, data, signal), first);
+  assert.equal((await stat(scene)).mtimeMs, firstTimestamp);
+
+  await writeFile(path.join(source, "src", "sample.ts"), "updated");
+  await writeFile(path.join(source, "build-id"), "build 2");
+  const next = await cachedEngineWorkspace(source, data, signal);
+  assert.notEqual(next, first);
+  assert.equal(await readFile(path.join(next, "src", "sample.ts"), "utf8"), "updated");
+  await assert.rejects(stat(first), { code: "ENOENT" });
+  assert.ok((await stat(path.join(source, "node_modules"))).isDirectory());
 });

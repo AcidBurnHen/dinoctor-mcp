@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -93,7 +93,12 @@ try {
   const picture = path.join(scratch, "durable-media.svg");
   await writeFile(picture, '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>');
   await call(sessions[0].client, "upload", { path: picture, as: "media" });
-  const assetDir = path.join(projectDataDirectory(await realpath(sessions[0].project), privateHeadless), "assets");
+  const firstData = projectDataDirectory(await realpath(sessions[0].project), privateHeadless);
+  const assetDir = path.join(firstData, "assets");
+  const engineCache = path.join(path.dirname(firstData), "engines");
+  const [engineKey] = await readdir(engineCache).catch(error => { if (error.code === "ENOENT") return []; throw error; });
+  const styleList = engineKey && path.join(engineCache, engineKey, "src", "picker", "styles", "mine-list.ts");
+  const sourceTimestamp = styleList && (await stat(styleList)).mtimeMs;
   const assets = (await readdir(assetDir)).sort();
   assert.ok(assets.length > 0);
 
@@ -108,6 +113,10 @@ try {
   assert.equal((await call(competing, "open_dinoctor")).ready, true);
   await verify(sessions[0]);
   assert.deepEqual((await readdir(assetDir)).sort(), assets);
+  if (styleList) {
+    assert.deepEqual(await readdir(engineCache), [engineKey]);
+    assert.equal((await stat(styleList)).mtimeMs, sourceTimestamp);
+  }
 
   const exportDir = path.join(scratch, "export");
   await mkdir(exportDir);

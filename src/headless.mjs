@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, symlink, unlink } from "node:fs/promises";
+import { access, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, symlink, unlink } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -243,6 +243,47 @@ async function ensurePrivateDirectory(directory) {
   }
 }
 
+export async function cachedEngineWorkspace(engineSource, data, signal) {
+  const buildId = await readFile(path.join(engineSource, "build-id"), "utf8").catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!buildId?.trim()) return undefined;
+  const cachePath = path.join(path.dirname(data), "engines");
+  await ensurePrivateDirectory(cachePath);
+  const cache = await realpath(cachePath);
+  const key = createHash("sha256").update(JSON.stringify([1, engineSource, buildId])).digest("hex").slice(0, 24);
+  const work = path.join(cache, key);
+  const previous = await readdir(cache, { withFileTypes: true });
+  const existing = previous.find(entry => entry.name === key);
+  if (existing) {
+    if (!existing.isDirectory()) throw new Error(`The cached Dinoctor workspace is not a regular directory: ${work}`);
+    return work;
+  }
+
+  const staging = await mkdtemp(path.join(cache, ".stage-"));
+  if (path.dirname(await realpath(staging)) !== cache) throw new Error("Unexpected engine staging directory.");
+  const stagedWork = path.join(staging, "engine");
+  const links = [];
+  try {
+    await prepareEngineWorkspace(engineSource, stagedWork, signal, links);
+    signal.throwIfAborted();
+    await rename(stagedWork, work);
+    links.length = 0;
+  } finally {
+    for (const link of links) await unlink(link);
+    await rm(staging, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+  }
+
+  // The project lock makes it safe to discard earlier installed builds of this private workspace.
+  for (const entry of previous) {
+    if (!entry.isDirectory() || !/^[0-9a-f]{24}$/.test(entry.name)) continue;
+    const obsolete = path.join(cache, entry.name);
+    if (path.dirname(await realpath(obsolete)) !== cache) continue;
+    await rm(obsolete, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+  }
+  return work;
+}
+
 async function savedProject(project) {
   const file = JSON.parse(await readFile(project, "utf8"));
   const snapshot = file?.project ?? file;
@@ -297,7 +338,6 @@ export async function startHeadless(projectPath, signal) {
   try {
     await lock.writeFile(`${process.pid}\n`);
     scratch = await mkdtemp(path.join(await realpath(os.tmpdir()), "dino-mcp-"));
-    const work = path.join(scratch, "engine");
     const temp = path.join(scratch, "tmp");
     await mkdir(temp);
     // Dinoctor stores settings and credentials as well as assets in its data directory.
@@ -307,7 +347,9 @@ export async function startHeadless(projectPath, signal) {
     await ensurePrivateDirectory(root);
     await ensurePrivateDirectory(path.dirname(data));
     await ensurePrivateDirectory(data);
-    await prepareEngineWorkspace(engineSource, work, signal, linkedDirectories);
+    const cached = await cachedEngineWorkspace(engineSource, data, signal);
+    const work = cached ?? path.join(scratch, "engine");
+    if (!cached) await prepareEngineWorkspace(engineSource, work, signal, linkedDirectories);
 
     const engineEnv = workerEnvironment(engineSource, data, temp);
     const port = await retryEngineBind(async () => {

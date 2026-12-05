@@ -130,6 +130,8 @@ Headless projects keep media, app settings, and default render outputs in separa
 
 `open_dinoctor` and `open_project` report missing media. For a desktop-to-headless handoff, use Dinoctor's **Collect Project** command and configure the `.dino` file in the collected folder. For a headless-to-desktop handoff, call `save_project` and then `collect_project` with a destination directory. Open the collected `.dino` from that folder. Each collection has its own `files` directory for media, and engine settings and credentials stay in private storage.
 
+An installed engine with a build ID gets one reusable working directory per project. Keeping its source paths stable lets Dinoctor reuse an unchanged render bundle after reconnecting. An engine update refreshes the working directory.
+
 | Setting | What it does |
 | --- | --- |
 | `DINOCTOR_ENGINE` | Overrides engine discovery with the installed engine directory containing `scripts/start-engine.cjs` and `node_modules`. |
