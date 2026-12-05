@@ -3,12 +3,13 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, unlink, writeFile } fr
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { page } from "../src/connect.mjs";
-import { awaitStartup, browserCandidates, copyEngineDirectory, findEngine, prepareEngineWorkspace, projectArguments, retryEngineBind, windowsTaskkill } from "../src/headless.mjs";
+import { awaitEngineOutput, awaitStartup, browserCandidates, copyEngineDirectory, findEngine, prepareEngineWorkspace, projectArguments, retryEngineBind, windowsTaskkill } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -146,4 +147,19 @@ test("shares installed samples but keeps mutable picker assets private", async t
   assert.notEqual(await realpath(path.join(work, "picker/thumbs")), await realpath(path.join(source, "picker/thumbs")));
   await writeFile(path.join(work, "picker/fonts/style.txt"), "worker font");
   assert.equal(await readFile(path.join(source, "picker/fonts/style.txt"), "utf8"), "installed font");
+});
+
+test("engine readiness requires a complete log line for the assigned port", async () => {
+  const stdout = new PassThrough();
+  const signal = new AbortController();
+  const worker = { child: { stdout }, finished: new Promise(() => {}), assertRunning() {} };
+  let ready = false;
+  const startup = awaitEngineOutput(worker, 37182, signal.signal).then(() => { ready = true; });
+  stdout.write("Dinoctor: http://localhost:37181\r\nDinoctor: http://loc");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ready, false);
+  stdout.write("alhost:37182\r\n");
+  await startup;
+  assert.equal(ready, true);
+  stdout.end();
 });

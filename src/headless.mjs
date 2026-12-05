@@ -4,6 +4,7 @@ import { access, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, s
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { dataFolder, engineUp, page } from "./connect.mjs";
 
@@ -113,6 +114,31 @@ async function waitFor(check, label, signal) {
     await delay(250, undefined, { signal });
   }
   throw new Error(`Timed out starting ${label}.`);
+}
+
+export async function awaitEngineOutput(worker, port, signal) {
+  signal.throwIfAborted();
+  const reader = createInterface({ input: worker.child.stdout, crlfDelay: Infinity });
+  const timeout = new AbortController();
+  const announced = new Promise(resolve => {
+    reader.on("line", line => {
+      if (line === `Dinoctor: http://localhost:${port}`) resolve();
+    });
+  });
+  const exited = worker.finished.then(() => {
+    worker.assertRunning("Dinoctor engine");
+    throw new Error("Dinoctor engine exited before readiness.");
+  });
+  const expired = delay(STARTUP_MS, undefined, { signal: timeout.signal }).then(() => {
+    throw new Error("Timed out starting the Dinoctor engine.");
+  });
+  try {
+    await awaitStartup(Promise.race([announced, exited, expired]), signal);
+    worker.assertRunning("Dinoctor engine");
+  } finally {
+    timeout.abort();
+    reader.close();
+  }
 }
 
 export function windowsTaskkill(systemRoot = process.env.SystemRoot) {
@@ -229,10 +255,7 @@ export async function startHeadless(projectPath, signal) {
         cwd: work, env: { ...engineEnv, SCENE_BUILDER_PORT: String(candidate) },
       });
       try {
-        await waitFor(() => {
-          engine.assertRunning("Dinoctor engine");
-          return engine.output().split(/\r?\n/).includes(`Dinoctor: http://localhost:${candidate}`);
-        }, "the Dinoctor engine", signal);
+        await awaitEngineOutput(engine, candidate, signal);
       } catch (error) {
         signal.throwIfAborted();
         if (engine.child.exitCode !== null && engine.output().includes(`Another program is using port ${candidate},`)) {

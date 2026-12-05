@@ -18,6 +18,7 @@ if (headless && (!project || extra.length)) throw new Error("Usage: dinoctor-mcp
 const shutdownSignal = new AbortController();
 const localTools = new Set(["how_to", "directing_guide"]);
 let headlessWorker;
+let headlessReady = false;
 
 const server = new McpServer(
   { name: "dinoctor", version: "0.2.0" },
@@ -39,7 +40,11 @@ for (const t of [...TOOLS, ...ALIAS_TOOLS]) {
       if (headless && !localTools.has(t.name)) {
         signal.throwIfAborted();
         shutdownSignal.signal.throwIfAborted();
-        headlessWorker ??= connectHeadless(project, shutdownSignal.signal).catch(error => {
+        const alreadyReady = headlessReady;
+        headlessWorker ??= connectHeadless(project, shutdownSignal.signal).then(worker => {
+          headlessReady = true;
+          return worker;
+        }).catch(error => {
           headlessWorker = undefined;
           throw error;
         });
@@ -47,7 +52,7 @@ for (const t of [...TOOLS, ...ALIAS_TOOLS]) {
         worker.assertRunning();
         // The worker is already running. A disconnect must not launch the normal desktop app.
         if (t.name === "open_dinoctor") {
-          if (!(await engineUp()).page) throw new Error("The headless editor disconnected. Restart this MCP connection.");
+          if (alreadyReady && !(await engineUp()).page) throw new Error("The headless editor disconnected. Restart this MCP connection.");
           out = { opened: false, ready: true };
         } else {
           const scopedArgs = await projectArguments(t.name, args ?? {}, worker.project, project);
