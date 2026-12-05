@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, realpath, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,6 +50,14 @@ try {
   for (const result of edits) if (result.status === "rejected") throw result.reason;
   await Promise.all(sessions.map(verify));
 
+  const competing = await connect(sessions[0].project);
+  const lock = await competing.callTool({ name: "status", arguments: {} }, undefined, { timeout: 20_000 });
+  assert.equal(lock.isError, true);
+  assert.match(lock.content[0].text, /already holds/);
+  const foreignSave = await sessions[0].client.callTool({ name: "save_project", arguments: { path: sessions[1].project } });
+  assert.equal(foreignSave.isError, true);
+  assert.match(foreignSave.content[0].text, /bound to/);
+
   await Promise.all(sessions.map(async session => {
     await call(session.client, "save_project");
     await call(session.client, "open_project", { path: session.project });
@@ -57,7 +65,8 @@ try {
   }));
   // Send an explicit EOF so the stdio server can shut down its children before the test client exits.
   await Promise.all(clients.map(client => client.close()));
-  console.log("Verified concurrent edits and separate saves.");
+  assert.deepEqual((await readdir(scratch)).sort(), ["Project A.dino", "Project B.dino"]);
+  console.log("Verified concurrent edits, separate saves, project locking and cleanup.");
 } finally {
   await Promise.allSettled(clients.map(client => client.close()));
   await rm(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
