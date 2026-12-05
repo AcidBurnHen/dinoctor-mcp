@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import { dataFolder, engineUp, page } from "./connect.mjs";
+import { api, dataFolder, engineUp, page } from "./connect.mjs";
 
 const STARTUP_MS = 90_000;
 const engineEntry = path.join("scripts", "start-engine.cjs");
@@ -311,13 +311,20 @@ export async function startHeadless(projectPath, signal) {
       return candidate;
     }, signal);
 
+    process.env.DINOCTOR_PORT = String(port);
+    const autosaveFolder = path.join(data, "autosaves");
+    const projectsFolder = path.join(data, "projects");
+    await ensurePrivateDirectory(autosaveFolder);
+    await ensurePrivateDirectory(projectsFolder);
+    // The picker reads these settings on its first page load. Keep fallback saves private too.
+    await api("POST", "/api/settings", { autosaveFolder, projectsFolder }, 30_000, signal);
+
     browser = launch(chrome, ["--headless", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
       `--user-data-dir=${path.join(scratch, "browser")}`, `http://localhost:${port}/`], { cwd: scratch });
     const assertRunning = () => {
       engine.assertRunning("Dinoctor engine");
       browser.assertRunning("Headless Chrome");
     };
-    process.env.DINOCTOR_PORT = String(port);
     await waitFor(async () => {
       assertRunning();
       return (await engineUp()).page;

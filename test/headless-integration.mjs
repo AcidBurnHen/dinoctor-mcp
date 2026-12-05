@@ -33,8 +33,8 @@ async function call(client, name, args = {}) {
   return result.structuredContent ?? JSON.parse(result.content[0].text);
 }
 
-const sessions = ["A", "B"].map(label => ({
-  project: path.join(scratch, `Project ${label}.dino`), scene: `Parallel integration scene ${label}`,
+const sessions = ["Project A", "Project  A"].map((filename, index) => ({
+  project: path.join(scratch, `${filename}.dino`), scene: `Parallel integration scene ${index + 1}`,
 }));
 const firstProjectLock = ".Project A.dino.dinoctor-mcp.lock";
 
@@ -69,6 +69,12 @@ try {
   for (const result of openings) {
     if (result.status === "rejected") throw result.reason;
     assert.equal(result.value.ready, true);
+  }
+  for (const session of sessions) {
+    const data = projectDataDirectory(await realpath(session.project), privateHeadless);
+    const settings = JSON.parse(await readFile(path.join(data, "settings.json"), "utf8"));
+    assert.equal(settings.autosaveFolder, path.join(data, "autosaves"));
+    assert.equal(settings.projectsFolder, path.join(data, "projects"));
   }
   const { scenes } = await call(sessions[0].client, "get_project");
   assert.ok(!scenes.some(scene => scene.name === cancelledScene));
