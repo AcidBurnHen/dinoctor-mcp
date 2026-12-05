@@ -24,11 +24,12 @@ export async function connectHeadless(projectPath, signal) {
     void finished.then(() => reject(failure ?? new Error("The headless worker supervisor exited during startup.")));
   });
 
-  const { project, port } = await started;
+  const { project, port, missingMedia } = await started;
   signal.throwIfAborted();
   process.env.DINOCTOR_PORT = String(port);
   return {
     project,
+    missingMedia,
     assertRunning() {
       if (failure) throw failure;
       if (!supervisor.connected || supervisor.exitCode !== null) throw new Error("The headless worker stopped. Restart this MCP connection.");

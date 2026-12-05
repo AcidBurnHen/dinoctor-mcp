@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -108,6 +108,25 @@ try {
   assert.equal((await call(competing, "open_dinoctor")).ready, true);
   await verify(sessions[0]);
   assert.deepEqual((await readdir(assetDir)).sort(), assets);
+
+  const exportDir = path.join(scratch, "export");
+  await mkdir(exportDir);
+  const bundle = await call(competing, "collect_project", { folder: exportDir });
+  assert.ok(bundle.count > 0);
+  const contents = await readdir(bundle.path);
+  const bundledFile = contents.find(file => file.endsWith(".dino"));
+  assert.ok(bundledFile);
+  assert.deepEqual(contents.sort(), [bundledFile, "Read me.txt", "files"].sort());
+  assert.ok((await readdir(path.join(bundle.path, "files", "assets"))).some(name => assets.includes(name)));
+
+  const incompletePath = path.join(scratch, "Uncollected.dino");
+  await copyFile(sessions[0].project, incompletePath);
+  const portable = [{ project: incompletePath, missing: true }, { project: path.join(bundle.path, bundledFile), missing: false }];
+  await Promise.all(portable.map(async ({ project, missing }) => {
+    const client = await connect(project);
+    const opened = await call(client, "open_dinoctor");
+    assert.equal(opened.missing_media.some(item => assets.includes(item.name)), missing);
+  }));
   // The supervisor can finish cleanup after the client's stdio grace period.
   await Promise.all(clients.map(client => client.close()));
   await until(async () => !(await readdir(scratch)).some(file => file.endsWith(".dinoctor-mcp.lock")), "project lock release");
@@ -126,7 +145,7 @@ try {
   process.kill(parentPid, "SIGKILL");
   await opening;
   await until(async () => (await lockOwner()) === 0, "lock release after forced disconnect");
-  console.log("Verified cancelled startup edits, concurrent editing, durable media, project locking and forced-disconnect cleanup.");
+  console.log("Verified cancelled startup edits, concurrent editing, portable media, project locking and forced-disconnect cleanup.");
 } finally {
   await Promise.allSettled(clients.map(client => client.close()));
   await rm(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });

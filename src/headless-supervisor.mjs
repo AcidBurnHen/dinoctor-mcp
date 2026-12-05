@@ -30,7 +30,7 @@ process.once("SIGTERM", () => { void shutdown(); });
 try {
   const worker = await startup;
   if (!shutdownSignal.signal.aborted) {
-    await report({ type: "ready", project: worker.project, port: worker.port });
+    await report({ type: "ready", project: worker.project, port: worker.port, missingMedia: worker.missingMedia });
     await worker.exited;
     if (!shutdownSignal.signal.aborted) worker.assertRunning();
   }

@@ -128,6 +128,8 @@ The first tool call that needs the editor starts the worker and opens the config
 
 Headless projects keep media, app settings, and default render outputs in separate folders in the user's private Dinoctor `headless` directory. The default root is `%LOCALAPPDATA%/Dinoctor/headless` on Windows and `~/Library/Application Support/Dinoctor/headless` on macOS. Use Dinoctor's Collect feature to move a project with its media. An older `.PROJECT.dino.dinoctor-mcp-data` folder may contain assets worth preserving from an earlier branch version. Assets or custom styles that depend on the desktop app's local library may need additional setup. The launcher uses the installed engine's startup script, so check compatibility after updating Dinoctor.
 
+`open_dinoctor` and `open_project` report missing media. For a desktop-to-headless handoff, use Dinoctor's **Collect Project** command and configure the `.dino` file in the collected folder. For a headless-to-desktop handoff, call `save_project` and then `collect_project` with a destination directory. Open the collected `.dino` from that folder. Each collection has its own `files` directory for media, and engine settings and credentials stay in private storage.
+
 | Setting | What it does |
 | --- | --- |
 | `DINOCTOR_ENGINE` | Overrides engine discovery with the installed engine directory containing `scripts/start-engine.cjs` and `node_modules`. |

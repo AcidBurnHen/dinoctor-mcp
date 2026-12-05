@@ -7,7 +7,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { engineUp } from "./connect.mjs";
 import { connectHeadless } from "./headless-session.mjs";
-import { awaitStartup, projectArguments } from "./headless.mjs";
+import { awaitStartup, collectProject, missingProjectMedia, projectArguments } from "./headless.mjs";
+import { LOCAL } from "./tools/hints.mjs";
 import { ALIAS_TOOLS, TOOLS } from "./tools/index.mjs";
 
 export { TOOLS };
@@ -32,7 +33,15 @@ const server = new McpServer(
 // tools a loose output shape. A tool returns either a ready MCP result ({ content: [...] }) or any value, sent as JSON
 // text. Unknown arguments are kept (not dropped), so older argument names (like id or shotId for a shot) still work.
 // Old tool names are registered too, but hidden from the list (tools/index.mjs).
-for (const t of [...TOOLS, ...ALIAS_TOOLS]) {
+const tools = [...TOOLS, ...ALIAS_TOOLS];
+if (headless) tools.push({
+  name: "collect_project",
+  description: "Export the assigned project's saved .dino file and its referenced media as a portable folder. Save edits first with save_project. Returns the new folder and any missing media.",
+  schema: { folder: z.string().describe("Absolute destination directory for the new portable project folder.") },
+  annotations: LOCAL,
+});
+
+for (const t of tools) {
   const config = { description: t.description, inputSchema: z.looseObject(t.schema), annotations: t.annotations, ...(t.output ? { outputSchema: z.looseObject(t.output) } : {}) };
   server.registerTool(t.name, config, async (args, { signal }) => {
     try {
@@ -53,11 +62,15 @@ for (const t of [...TOOLS, ...ALIAS_TOOLS]) {
         // The worker is already running. A disconnect must not launch the normal desktop app.
         if (t.name === "open_dinoctor") {
           if (alreadyReady && !(await engineUp()).page) throw new Error("The headless editor disconnected. Restart this MCP connection.");
-          out = { opened: false, ready: true };
+          out = { opened: false, ready: true, missing_media: worker.missingMedia };
+        } else if (t.name === "collect_project") {
+          out = await collectProject(worker.project, args.folder, signal);
         } else {
           const scopedArgs = await projectArguments(t.name, args ?? {}, worker.project, project);
           signal.throwIfAborted();
           out = await t.run(scopedArgs);
+          if (t.name === "open_project") out.missing_media = worker.missingMedia = await missingProjectMedia(worker.project, signal);
+          if (t.name === "get_project" && worker.missingMedia.length) out.missing_media_at_open = worker.missingMedia;
         }
       } else {
         out = await t.run(args ?? {});

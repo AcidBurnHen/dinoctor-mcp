@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, symlink, unlink } from "node:fs/promises";
+import { access, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, symlink, unlink } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -243,6 +243,25 @@ async function ensurePrivateDirectory(directory) {
   }
 }
 
+async function savedProject(project) {
+  const file = JSON.parse(await readFile(project, "utf8"));
+  const snapshot = file?.project ?? file;
+  if (!Array.isArray(snapshot?.scenes)) throw new Error("This file isn't a saved Dinoctor project.");
+  return snapshot;
+}
+
+export async function missingProjectMedia(project, signal) {
+  const result = await api("POST", "/api/project/missing", { project: await savedProject(project) }, 30_000, signal);
+  return result.missing.map(({ name, kind }) => ({ name, kind }));
+}
+
+export async function collectProject(project, folder, signal) {
+  if (!path.isAbsolute(folder)) throw new Error("Give an absolute destination directory for the portable project.");
+  return api("POST", "/api/project/collect", {
+    project: await savedProject(project), name: path.basename(project, path.extname(project)), folder, zip: false,
+  }, 120_000, signal);
+}
+
 export async function startHeadless(projectPath, signal) {
   if (!["win32", "darwin"].includes(process.platform)) throw new Error("Headless Dinoctor is supported on Windows and macOS.");
   const project = await realpath(projectPath);
@@ -330,8 +349,9 @@ export async function startHeadless(projectPath, signal) {
       return (await engineUp()).page;
     }, "the headless editor", signal);
     await page("open_project", { path: project }, 30_000, signal);
+    const missingMedia = await missingProjectMedia(project, signal);
     signal.throwIfAborted();
-    return { project, port, close, assertRunning, exited: Promise.race([engine.exited, browser.exited]) };
+    return { project, port, missingMedia, close, assertRunning, exited: Promise.race([engine.exited, browser.exited]) };
   } catch (error) {
     try { await close(); } catch (cleanupError) { console.error(`Dinoctor headless cleanup: ${cleanupError.message}`); }
     throw error;
