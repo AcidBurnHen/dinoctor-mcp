@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { engineUp } from "./connect.mjs";
-import { projectArguments, startHeadless } from "./headless.mjs";
+import { awaitStartup, projectArguments, startHeadless } from "./headless.mjs";
 import { ALIAS_TOOLS, TOOLS } from "./tools/index.mjs";
 
 export { TOOLS };
@@ -31,19 +31,22 @@ const server = new McpServer(
 // Old tool names are registered too, but hidden from the list (tools/index.mjs).
 for (const t of [...TOOLS, ...ALIAS_TOOLS]) {
   const config = { description: t.description, inputSchema: z.looseObject(t.schema), annotations: t.annotations, ...(t.output ? { outputSchema: z.looseObject(t.output) } : {}) };
-  server.registerTool(t.name, config, async (args) => {
+  server.registerTool(t.name, config, async (args, { signal }) => {
     try {
       let out;
       if (headless) {
+        signal.throwIfAborted();
         headlessWorker ??= startHeadless(project, shutdownSignal.signal);
-        const worker = await headlessWorker;
+        const worker = await awaitStartup(headlessWorker, signal);
         worker.assertRunning();
         // The worker is already running. A disconnect must not launch the normal desktop app.
         if (t.name === "open_dinoctor") {
           if (!(await engineUp()).page) throw new Error("The headless editor disconnected. Restart this MCP connection.");
           out = { opened: false, ready: true };
         } else {
-          out = await t.run(await projectArguments(t.name, args ?? {}, worker.project, project));
+          const scopedArgs = await projectArguments(t.name, args ?? {}, worker.project, project);
+          signal.throwIfAborted();
+          out = await t.run(scopedArgs);
         }
       } else {
         out = await t.run(args ?? {});

@@ -10,6 +10,20 @@ import { dataFolder, engineUp, page } from "./connect.mjs";
 const STARTUP_MS = 90_000;
 const engineEntry = path.join("scripts", "start-engine.cjs");
 
+export async function awaitStartup(startup, signal) {
+  signal.throwIfAborted();
+  let onAbort;
+  const cancelled = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([startup, cancelled]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 export function browserCandidates(platform, env, home) {
   if (env.DINOCTOR_CHROME) return [env.DINOCTOR_CHROME];
   if (platform === "darwin") {

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { browserCandidates, findEngine, projectArguments, windowsTaskkill } from "../src/headless.mjs";
+import { awaitStartup, browserCandidates, findEngine, projectArguments, windowsTaskkill } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -47,4 +47,16 @@ test("Windows cleanup only resolves taskkill from a local system directory", () 
   assert.equal(windowsTaskkill("D:\\Windows"), "D:\\Windows\\System32\\taskkill.exe");
   assert.equal(windowsTaskkill("Windows"), undefined);
   assert.equal(windowsTaskkill("\\\\server\\share"), undefined);
+});
+
+test("a cancelled request stops waiting without cancelling shared startup", async () => {
+  let ready;
+  const startup = new Promise(resolve => { ready = resolve; });
+  const aborted = new AbortController();
+  const cancelled = awaitStartup(startup, aborted.signal);
+  const waiting = awaitStartup(startup, new AbortController().signal);
+  aborted.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  ready("ready");
+  assert.equal(await waiting, "ready");
 });
