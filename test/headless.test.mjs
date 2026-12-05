@@ -268,3 +268,26 @@ test("renderer workspace paths and source timestamps survive a reconnect and fol
   await assert.rejects(stat(first), { code: "ENOENT" });
   assert.ok((await stat(path.join(source, "node_modules"))).isDirectory());
 });
+
+test("thumbnail copies preserve the picker filter and remain private", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dinoctor-thumbnail-copy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "installed");
+  const work = path.join(root, "work");
+  const thumbs = path.join(source, "picker", "thumbs");
+  await mkdir(path.join(thumbs, "nested"), { recursive: true });
+  await mkdir(path.join(thumbs, ".build"));
+  const files = Array.from({ length: 10 }, (_, index) => `picture-${index}.jpg`);
+  await Promise.all(files.map(file => writeFile(path.join(thumbs, file), file)));
+  await writeFile(path.join(thumbs, "nested", "detail.jpg"), "nested");
+
+  const abort = new AbortController();
+  await copyEngineDirectory(source, work, abort.signal);
+  const copy = path.join(work, "picker", "thumbs");
+  assert.deepEqual((await readdir(copy)).sort(), [...files, "nested"].sort());
+  assert.equal(await readFile(path.join(copy, "nested", "detail.jpg"), "utf8"), "nested");
+  await writeFile(path.join(copy, files[0]), "worker change");
+  assert.equal(await readFile(path.join(thumbs, files[0]), "utf8"), files[0]);
+  abort.abort();
+  await assert.rejects(copyEngineDirectory(source, path.join(root, "cancelled"), abort.signal), { name: "AbortError" });
+});

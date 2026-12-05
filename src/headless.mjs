@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, symlink, unlink } from "node:fs/promises";
+import { access, chmod, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, symlink, unlink } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -175,10 +175,40 @@ async function stop(worker) {
   await Promise.race([finished, delay(2000, undefined, { ref: false })]);
 }
 
-export function copyEngineDirectory(engineSource, work, signal, shared = new Set()) {
+async function copyThumbnails(source, target, info, options, signal) {
+  const entries = await readdir(source);
+  await mkdir(target, { recursive: true });
+  let next = 0;
+  let failed = false;
+  async function copyNext() {
+    try {
+      while (!failed && next < entries.length) {
+        signal.throwIfAborted();
+        const entry = entries[next++];
+        await cp(path.join(source, entry), path.join(target, entry), options);
+      }
+    } catch (error) {
+      failed = true;
+      throw error;
+    }
+  }
+  // Drain active writes before the owner can remove an aborted workspace.
+  const results = await Promise.allSettled(Array.from({ length: Math.min(4, entries.length) }, copyNext));
+  const error = results.find(result => result.status === "rejected");
+  if (error) throw error.reason;
+  await chmod(target, info.mode);
+}
+
+export async function copyEngineDirectory(engineSource, work, signal, shared = new Set()) {
+  signal.throwIfAborted();
   const generated = path.join(engineSource, "picker", "build");
   const rebuilds = rebuildsPicker.has(path.basename(engineSource));
-  return cp(engineSource, work, {
+  const thumbs = path.join(engineSource, "picker", "thumbs");
+  const info = process.platform === "win32" && !shared.has(thumbs)
+    ? await lstat(thumbs).catch(error => { if (error.code !== "ENOENT") throw error; })
+    : undefined;
+  const parallel = info?.isDirectory();
+  const options = {
     recursive: true,
     mode: constants.COPYFILE_FICLONE,
     filter: source => {
@@ -186,7 +216,9 @@ export function copyEngineDirectory(engineSource, work, signal, shared = new Set
       return !shared.has(source) && !["node_modules", ".build", ".build-next"].includes(path.basename(source)) &&
         !(rebuilds && source === generated);
     },
-  });
+  };
+  await cp(engineSource, work, { ...options, filter: source => options.filter(source) && !(parallel && source === thumbs) });
+  if (parallel) await copyThumbnails(thumbs, path.join(work, "picker", "thumbs"), info, options, signal);
 }
 
 export async function prepareEngineWorkspace(engineSource, work, signal, links) {
