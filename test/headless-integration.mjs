@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { copyFile, mkdtemp, realpath, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+const fixture = process.argv[2];
+if (!fixture) throw new Error("Usage: node test/headless-integration.mjs <existing .dino file>");
+const server = fileURLToPath(new URL("../src/server.mjs", import.meta.url));
+const scratch = await mkdtemp(path.join(await realpath(os.tmpdir()), "dinoctor-integration-"));
+const clients = [];
+
+async function connect(project) {
+  const client = new Client({ name: "dinoctor-headless-integration", version: "1" });
+  clients.push(client);
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [server, "--headless", project], env: process.env, stderr: "inherit",
+  }));
+  return client;
+}
+
+async function call(client, name, args = {}) {
+  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 210_000 });
+  assert.equal(!!result.isError, false, `${name}: ${result.content[0]?.text}`);
+  return result.structuredContent ?? JSON.parse(result.content[0].text);
+}
+
+const sessions = ["A", "B"].map(label => ({
+  project: path.join(scratch, `Project ${label}.dino`), scene: `Parallel integration scene ${label}`,
+}));
+
+async function verify(session) {
+  const { scenes } = await call(session.client, "get_project");
+  assert.deepEqual(scenes.map(scene => scene.name).filter(name => sessions.some(s => s.scene === name)), [session.scene]);
+}
+
+try {
+  for (const session of sessions) {
+    await copyFile(fixture, session.project);
+    session.client = await connect(session.project);
+  }
+  const openings = await Promise.allSettled(sessions.map(session => call(session.client, "open_dinoctor")));
+  for (const result of openings) {
+    if (result.status === "rejected") throw result.reason;
+    assert.equal(result.value.ready, true);
+  }
+  const edits = await Promise.allSettled(sessions.map(session => call(session.client, "add_scene", { name: session.scene, empty: true })));
+  for (const result of edits) if (result.status === "rejected") throw result.reason;
+  await Promise.all(sessions.map(verify));
+
+  await Promise.all(sessions.map(async session => {
+    await call(session.client, "save_project");
+    await call(session.client, "open_project", { path: session.project });
+    await verify(session);
+  }));
+  // Send an explicit EOF so the stdio server can shut down its children before the test client exits.
+  await Promise.all(clients.map(client => client.close()));
+  console.log("Verified concurrent edits and separate saves.");
+} finally {
+  await Promise.allSettled(clients.map(client => client.close()));
+  await rm(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+}
