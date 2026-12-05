@@ -203,6 +203,7 @@ export function workerEnvironment(engineSource, data, temp) {
   return {
     ...process.env,
     SCENE_BUILDER_DATA: data,
+    SCENE_BUILDER_HOME: path.join(data, "style-builder"),
     SCENE_BUILDER_LIBRARY: path.join(data, "library.json"),
     SCENE_BUILDER_APP: "desktop",
     SCENE_BUILDER_VERSION: path.basename(engineSource),

@@ -172,3 +172,10 @@ test("each engine and render subprocess gets its own temp directory", () => {
     assert.equal(second[key], "/workers/two/tmp");
   }
 });
+
+test("style-builder settings and job state follow their headless project", () => {
+  const first = workerEnvironment("/engines/0.4.10", "/projects/one", "/workers/one/tmp");
+  const second = workerEnvironment("/engines/0.4.10", "/projects/two", "/workers/two/tmp");
+  assert.equal(first.SCENE_BUILDER_HOME, path.join("/projects/one", "style-builder"));
+  assert.equal(second.SCENE_BUILDER_HOME, path.join("/projects/two", "style-builder"));
+});
