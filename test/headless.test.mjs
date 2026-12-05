@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { page } from "../src/connect.mjs";
-import { awaitStartup, browserCandidates, copyEngineDirectory, findEngine, projectArguments, retryEngineBind, windowsTaskkill } from "../src/headless.mjs";
+import { awaitStartup, browserCandidates, copyEngineDirectory, findEngine, prepareEngineWorkspace, projectArguments, retryEngineBind, windowsTaskkill } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -124,4 +124,26 @@ test("only known engine versions skip their generated picker build", async t => 
     assert.equal((await readdir(path.join(work, "picker"))).includes("build"), expectCopied);
     assert.deepEqual(await readdir(path.join(work, "other")), ["build"]);
   }
+});
+
+test("shares installed samples but keeps mutable picker assets private", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dinoctor-assets-"));
+  const links = [];
+  t.after(async () => {
+    for (const link of links) await unlink(link);
+    await rm(root, { recursive: true, force: true });
+  });
+  const source = path.join(root, "0.4.10");
+  const work = path.join(root, "work");
+  for (const folder of ["node_modules", "picker/docu", "picker/fonts", "picker/thumbs"]) {
+    await mkdir(path.join(source, folder), { recursive: true });
+  }
+  await writeFile(path.join(source, "picker/docu/asset.txt"), "sample");
+  await writeFile(path.join(source, "picker/fonts/style.txt"), "installed font");
+  await prepareEngineWorkspace(source, work, new AbortController().signal, links);
+  assert.equal(await realpath(path.join(work, "picker/docu")), await realpath(path.join(source, "picker/docu")));
+  assert.equal(await readFile(path.join(work, "picker/docu/asset.txt"), "utf8"), "sample");
+  assert.notEqual(await realpath(path.join(work, "picker/thumbs")), await realpath(path.join(source, "picker/thumbs")));
+  await writeFile(path.join(work, "picker/fonts/style.txt"), "worker font");
+  assert.equal(await readFile(path.join(source, "picker/fonts/style.txt"), "utf8"), "installed font");
 });
