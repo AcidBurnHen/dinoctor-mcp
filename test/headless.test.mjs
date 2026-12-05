@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { page } from "../src/connect.mjs";
 import { awaitStartup, browserCandidates, findEngine, projectArguments, windowsTaskkill } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
@@ -59,4 +61,20 @@ test("a cancelled request stops waiting without cancelling shared startup", asyn
   await assert.rejects(cancelled, { name: "AbortError" });
   ready("ready");
   assert.equal(await waiting, "ready");
+});
+
+test("worker shutdown aborts an in-flight project open", async t => {
+  const peer = http.createServer();
+  await new Promise((resolve, reject) => peer.once("error", reject).listen(0, "127.0.0.1", resolve));
+  const originalPort = process.env.DINOCTOR_PORT;
+  process.env.DINOCTOR_PORT = String(peer.address().port);
+  t.after(() => {
+    if (originalPort === undefined) delete process.env.DINOCTOR_PORT;
+    else process.env.DINOCTOR_PORT = originalPort;
+    peer.closeAllConnections();
+    return new Promise(resolve => peer.close(resolve));
+  });
+  const signal = new AbortController();
+  peer.once("request", () => signal.abort());
+  await assert.rejects(page("open_project", {}, 5000, signal.signal), { name: "AbortError" });
 });

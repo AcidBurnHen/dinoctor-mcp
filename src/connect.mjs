@@ -5,6 +5,7 @@ import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 // The app keeps its port in its data folder, so projects (stored by the page, per port) stay where they are.
 export const dataFolder = () =>
@@ -40,12 +41,12 @@ const NOT_OPEN = "Dinoctor isn't open. Call open_dinoctor first (or ask the pers
 // Calls the engine's own API (render, pictures, voices...). Plain node:http, not fetch: fetch gives up on an answer
 // after 5 minutes, and a look or a render on a busy computer can take longer. It says it comes from Dinoctor's own
 // page address, since the engine only takes some requests from there. A dropped connection is tried once more.
-const once = (method, route, body, timeoutMs) =>
+const once = (method, route, body, timeoutMs, signal) =>
   new Promise((resolve, reject) => {
     const port = enginePort();
     const data = body ? Buffer.from(JSON.stringify(body)) : null;
     const req = http.request(
-      { host: "127.0.0.1", port, path: route, method, headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, ...(data ? { "Content-Type": "application/json", "Content-Length": data.length } : {}) } },
+      { host: "127.0.0.1", port, path: route, method, signal, headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, ...(data ? { "Content-Type": "application/json", "Content-Length": data.length } : {}) } },
       (res) => {
         const chunks = [];
         res.on("data", (c) => chunks.push(c));
@@ -59,16 +60,18 @@ const once = (method, route, body, timeoutMs) =>
     req.end();
   });
 
-export const api = async (method, route, body, timeoutMs = 120000) => {
+export const api = async (method, route, body, timeoutMs = 120000, signal) => {
   let r;
   try {
-    r = await once(method, route, body, timeoutMs);
+    r = await once(method, route, body, timeoutMs, signal);
   } catch (e) {
+    signal?.throwIfAborted();
     if (e.message === "timeout") throw new Error("Dinoctor took too long to answer, so check its window isn't busy and try again.");
     try {
-      await new Promise((ok) => setTimeout(ok, 800));
-      r = await once(method, route, body, timeoutMs);
+      await delay(800, undefined, { signal });
+      r = await once(method, route, body, timeoutMs, signal);
     } catch {
+      signal?.throwIfAborted();
       throw new Error(NOT_OPEN);
     }
   }
@@ -83,8 +86,8 @@ export const api = async (method, route, body, timeoutMs = 120000) => {
 };
 
 // Runs a tool inside the open Dinoctor window (src/picker/agent/).
-export const page = async (tool, args = {}, timeoutMs = 11 * 60 * 1000) => {
-  const res = await api("POST", "/api/agent/call", { tool, args }, timeoutMs);
+export const page = async (tool, args = {}, timeoutMs = 11 * 60 * 1000, signal) => {
+  const res = await api("POST", "/api/agent/call", { tool, args }, timeoutMs, signal);
   return res.value;
 };
 

@@ -171,7 +171,10 @@ export async function startHeadless(projectPath, signal) {
     await cp(engineSource, work, {
       recursive: true,
       mode: constants.COPYFILE_FICLONE,
-      filter: source => !["node_modules", ".build", ".build-next"].includes(path.basename(source)),
+      filter: source => {
+        signal.throwIfAborted();
+        return !["node_modules", ".build", ".build-next"].includes(path.basename(source));
+      },
     });
     const modules = path.join(work, "node_modules");
     await symlink(path.join(engineSource, "node_modules"), modules, process.platform === "win32" ? "junction" : "dir");
@@ -204,7 +207,7 @@ export async function startHeadless(projectPath, signal) {
       assertRunning();
       return (await engineUp()).page;
     }, "the headless editor", signal);
-    await page("open_project", { path: project }, 30_000);
+    await page("open_project", { path: project }, 30_000, signal);
     signal.throwIfAborted();
     return { project, close, assertRunning };
   } catch (error) {
