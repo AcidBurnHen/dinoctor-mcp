@@ -84,13 +84,14 @@ try {
     await verify(session);
   }));
   await sessions[0].client.close();
+  await until(async () => !(await readdir(scratch)).includes(".Project A.dino.dinoctor-mcp.lock"), "first project lock release");
   sessions[0].client = competing;
   assert.equal((await call(competing, "open_dinoctor")).ready, true);
   await verify(sessions[0]);
   assert.deepEqual((await readdir(assetDir)).sort(), assets);
-  // Send an explicit EOF so the stdio server can shut down its children before the test client exits.
+  // The supervisor can finish cleanup after the client's stdio grace period.
   await Promise.all(clients.map(client => client.close()));
-  assert.deepEqual((await readdir(scratch)).filter(file => file.endsWith(".dinoctor-mcp.lock")), []);
+  await until(async () => !(await readdir(scratch)).some(file => file.endsWith(".dinoctor-mcp.lock")), "project lock release");
 
   const abrupt = await connect(sessions[0].project);
   const parentPid = transports.get(abrupt).pid;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { page } from "../src/connect.mjs";
-import { awaitStartup, browserCandidates, findEngine, projectArguments, retryEngineBind, windowsTaskkill } from "../src/headless.mjs";
+import { awaitStartup, browserCandidates, copyEngineDirectory, findEngine, projectArguments, retryEngineBind, windowsTaskkill } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -109,5 +109,19 @@ test("headless reference tools work without opening a project", async t => {
     const result = await client.callTool({ name, arguments: {} });
     assert.equal(!!result.isError, false);
     assert.match(result.content[0].text, /shot/i);
+  }
+});
+
+test("only known engine versions skip their generated picker build", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dinoctor-copy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [version, expectCopied] of [["0.4.10", false], ["0.4.99", true]]) {
+    const source = path.join(root, version);
+    const work = path.join(root, `${version}-work`);
+    await mkdir(path.join(source, "picker", "build"), { recursive: true });
+    await mkdir(path.join(source, "other", "build"), { recursive: true });
+    await copyEngineDirectory(source, work, new AbortController().signal);
+    assert.equal((await readdir(path.join(work, "picker"))).includes("build"), expectCopied);
+    assert.deepEqual(await readdir(path.join(work, "other")), ["build"]);
   }
 });

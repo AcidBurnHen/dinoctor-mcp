@@ -9,6 +9,7 @@ import { dataFolder, engineUp, page } from "./connect.mjs";
 
 const STARTUP_MS = 90_000;
 const engineEntry = path.join("scripts", "start-engine.cjs");
+const rebuildsPicker = new Set(["0.4.8", "0.4.10"]);
 
 export async function awaitStartup(startup, signal) {
   signal.throwIfAborted();
@@ -140,6 +141,19 @@ async function stop(worker) {
   await Promise.race([finished, delay(2000, undefined, { ref: false })]);
 }
 
+export function copyEngineDirectory(engineSource, work, signal) {
+  const generated = path.join(engineSource, "picker", "build");
+  const rebuilds = rebuildsPicker.has(path.basename(engineSource));
+  return cp(engineSource, work, {
+    recursive: true,
+    mode: constants.COPYFILE_FICLONE,
+    filter: source => {
+      signal.throwIfAborted();
+      return !["node_modules", ".build", ".build-next"].includes(path.basename(source)) && !(rebuilds && source === generated);
+    },
+  });
+}
+
 export async function startHeadless(projectPath, signal) {
   if (!["win32", "darwin"].includes(process.platform)) throw new Error("Headless Dinoctor is supported on Windows and macOS.");
   const project = await realpath(projectPath);
@@ -180,14 +194,7 @@ export async function startHeadless(projectPath, signal) {
     await mkdir(data, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
     if (!(await lstat(data)).isDirectory()) throw new Error(`Headless project data must be a regular directory: ${data}`);
     // The engine rebuilds picker files on startup. Give each worker its own working files and share its installed dependencies.
-    await cp(engineSource, work, {
-      recursive: true,
-      mode: constants.COPYFILE_FICLONE,
-      filter: source => {
-        signal.throwIfAborted();
-        return !["node_modules", ".build", ".build-next"].includes(path.basename(source));
-      },
-    });
+    await copyEngineDirectory(engineSource, work, signal);
     const modules = path.join(work, "node_modules");
     await symlink(path.join(engineSource, "node_modules"), modules, process.platform === "win32" ? "junction" : "dir");
     dependencies = modules;
