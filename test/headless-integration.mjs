@@ -34,6 +34,7 @@ async function call(client, name, args = {}) {
 const sessions = ["A", "B"].map(label => ({
   project: path.join(scratch, `Project ${label}.dino`), scene: `Parallel integration scene ${label}`,
 }));
+const firstProjectLock = ".Project A.dino.dinoctor-mcp.lock";
 
 async function verify(session) {
   const { scenes } = await call(session.client, "get_project");
@@ -54,11 +55,21 @@ try {
     await copyFile(fixture, session.project);
     session.client = await connect(session.project);
   }
+  const cancelledScene = "Cancelled edit during headless startup";
+  const cancelled = new AbortController();
+  const firstEdit = assert.rejects(sessions[0].client.callTool({
+    name: "add_scene", arguments: { name: cancelledScene, empty: true },
+  }, undefined, { signal: cancelled.signal, timeout: 210_000 }));
+  await until(async () => (await readdir(scratch)).includes(firstProjectLock), "first edit worker startup");
+  cancelled.abort();
+  await firstEdit;
   const openings = await Promise.allSettled(sessions.map(session => call(session.client, "open_dinoctor")));
   for (const result of openings) {
     if (result.status === "rejected") throw result.reason;
     assert.equal(result.value.ready, true);
   }
+  const { scenes } = await call(sessions[0].client, "get_project");
+  assert.ok(!scenes.some(scene => scene.name === cancelledScene));
   const edits = await Promise.allSettled(sessions.map(session => call(session.client, "add_scene", { name: session.scene, empty: true })));
   for (const result of edits) if (result.status === "rejected") throw result.reason;
   await Promise.all(sessions.map(verify));
@@ -84,7 +95,7 @@ try {
     await verify(session);
   }));
   await sessions[0].client.close();
-  await until(async () => !(await readdir(scratch)).includes(".Project A.dino.dinoctor-mcp.lock"), "first project lock release");
+  await until(async () => !(await readdir(scratch)).includes(firstProjectLock), "first project lock release");
   sessions[0].client = competing;
   assert.equal((await call(competing, "open_dinoctor")).ready, true);
   await verify(sessions[0]);
@@ -97,7 +108,7 @@ try {
   const parentPid = transports.get(abrupt).pid;
   assert.ok(parentPid);
   const opening = assert.rejects(call(abrupt, "open_dinoctor"));
-  const lockFile = path.join(scratch, ".Project A.dino.dinoctor-mcp.lock");
+  const lockFile = path.join(scratch, firstProjectLock);
   const lockOwner = () => readFile(lockFile, "utf8").then(value => Number(value), error => {
     if (error.code !== "ENOENT") throw error;
     return 0;
@@ -107,7 +118,7 @@ try {
   process.kill(parentPid, "SIGKILL");
   await opening;
   await until(async () => (await lockOwner()) === 0, "lock release after forced disconnect");
-  console.log("Verified concurrent edits, durable media, project locking and forced-disconnect cleanup.");
+  console.log("Verified cancelled startup edits, concurrent editing, durable media, project locking and forced-disconnect cleanup.");
 } finally {
   await Promise.allSettled(clients.map(client => client.close()));
   await rm(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
