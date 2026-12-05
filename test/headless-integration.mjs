@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -11,13 +12,16 @@ if (!fixture) throw new Error("Usage: node test/headless-integration.mjs <existi
 const server = fileURLToPath(new URL("../src/server.mjs", import.meta.url));
 const scratch = await mkdtemp(path.join(await realpath(os.tmpdir()), "dinoctor-integration-"));
 const clients = [];
+const transports = new WeakMap();
 
 async function connect(project) {
   const client = new Client({ name: "dinoctor-headless-integration", version: "1" });
   clients.push(client);
-  await client.connect(new StdioClientTransport({
+  const transport = new StdioClientTransport({
     command: process.execPath, args: [server, "--headless", project], env: process.env, stderr: "inherit",
-  }));
+  });
+  transports.set(client, transport);
+  await client.connect(transport);
   return client;
 }
 
@@ -34,6 +38,15 @@ const sessions = ["A", "B"].map(label => ({
 async function verify(session) {
   const { scenes } = await call(session.client, "get_project");
   assert.deepEqual(scenes.map(scene => scene.name).filter(name => sessions.some(s => s.scene === name)), [session.scene]);
+}
+
+async function until(check, label) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await delay(50);
+  }
+  assert.fail(`Timed out waiting for ${label}`);
 }
 
 try {
@@ -78,7 +91,22 @@ try {
   // Send an explicit EOF so the stdio server can shut down its children before the test client exits.
   await Promise.all(clients.map(client => client.close()));
   assert.deepEqual((await readdir(scratch)).filter(file => file.endsWith(".dinoctor-mcp.lock")), []);
-  console.log("Verified concurrent edits, separate saves, durable media, project locking and cleanup.");
+
+  const abrupt = await connect(sessions[0].project);
+  const parentPid = transports.get(abrupt).pid;
+  assert.ok(parentPid);
+  const opening = assert.rejects(call(abrupt, "open_dinoctor"));
+  const lockFile = path.join(scratch, ".Project A.dino.dinoctor-mcp.lock");
+  const lockOwner = () => readFile(lockFile, "utf8").then(value => Number(value), error => {
+    if (error.code !== "ENOENT") throw error;
+    return 0;
+  });
+  await until(async () => (await lockOwner()) > 0, "supervisor project lock");
+  assert.notEqual(await lockOwner(), parentPid);
+  process.kill(parentPid, "SIGKILL");
+  await opening;
+  await until(async () => (await lockOwner()) === 0, "lock release after forced disconnect");
+  console.log("Verified concurrent edits, durable media, project locking and forced-disconnect cleanup.");
 } finally {
   await Promise.allSettled(clients.map(client => client.close()));
   await rm(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });

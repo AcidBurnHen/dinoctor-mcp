@@ -6,7 +6,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { engineUp } from "./connect.mjs";
-import { awaitStartup, projectArguments, startHeadless } from "./headless.mjs";
+import { connectHeadless } from "./headless-session.mjs";
+import { awaitStartup, projectArguments } from "./headless.mjs";
 import { ALIAS_TOOLS, TOOLS } from "./tools/index.mjs";
 
 export { TOOLS };
@@ -37,7 +38,7 @@ for (const t of [...TOOLS, ...ALIAS_TOOLS]) {
       if (headless) {
         signal.throwIfAborted();
         shutdownSignal.signal.throwIfAborted();
-        headlessWorker ??= startHeadless(project, shutdownSignal.signal).catch(error => {
+        headlessWorker ??= connectHeadless(project, shutdownSignal.signal).catch(error => {
           headlessWorker = undefined;
           throw error;
         });

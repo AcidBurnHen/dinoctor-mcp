@@ -81,8 +81,12 @@ function launch(command, args, { cwd, env }) {
   }
   child.on("error", error => { failure = error; });
   const finished = new Promise(resolve => child.once("close", resolve));
+  const exited = new Promise(resolve => {
+    child.once("exit", resolve);
+    child.once("error", resolve);
+  });
   return {
-    child, finished,
+    child, finished, exited,
     output: () => output,
     assertRunning(label) {
       if (failure) throw new Error(`${label}: ${failure.message}`);
@@ -209,7 +213,7 @@ export async function startHeadless(projectPath, signal) {
     }, "the headless editor", signal);
     await page("open_project", { path: project }, 30_000, signal);
     signal.throwIfAborted();
-    return { project, close, assertRunning };
+    return { project, port, close, assertRunning, exited: Promise.race([engine.exited, browser.exited]) };
   } catch (error) {
     try { await close(); } catch (cleanupError) { console.error(`Dinoctor headless cleanup: ${cleanupError.message}`); }
     throw error;
