@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { page } from "../src/connect.mjs";
-import { awaitStartup, browserCandidates, findEngine, projectArguments, windowsTaskkill } from "../src/headless.mjs";
+import { awaitStartup, browserCandidates, findEngine, projectArguments, retryEngineBind, windowsTaskkill } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -77,4 +77,20 @@ test("worker shutdown aborts an in-flight project open", async t => {
   const signal = new AbortController();
   peer.once("request", () => signal.abort());
   await assert.rejects(page("open_project", {}, 5000, signal.signal), { name: "AbortError" });
+});
+
+test("retries confirmed bind conflicts and passes through other startup failures", async () => {
+  const { signal } = new AbortController();
+  const conflict = Object.assign(new Error("port already in use"), { code: "EADDRINUSE" });
+  let attempts = 0;
+  assert.equal(await retryEngineBind(async () => {
+    if (++attempts < 3) throw conflict;
+    return 37182;
+  }, signal), 37182);
+  attempts = 0;
+  await assert.rejects(retryEngineBind(async () => { attempts++; throw conflict; }, signal), conflict);
+  assert.equal(attempts, 3);
+  attempts = 0;
+  await assert.rejects(retryEngineBind(async () => { attempts++; throw new Error("engine failed"); }, signal), /engine failed/);
+  assert.equal(attempts, 1);
 });

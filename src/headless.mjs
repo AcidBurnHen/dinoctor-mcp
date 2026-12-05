@@ -70,6 +70,14 @@ async function reservePort() {
   return port;
 }
 
+export async function retryEngineBind(start, signal) {
+  for (let attempt = 1; ; attempt++) {
+    signal.throwIfAborted();
+    try { return await start(); }
+    catch (error) { if (error.code !== "EADDRINUSE" || attempt === 3) throw error; }
+  }
+}
+
 function launch(command, args, { cwd, env }) {
   const child = spawn(command, args, {
     cwd, env, windowsHide: true, detached: process.platform === "darwin", stdio: ["ignore", "pipe", "pipe"],
@@ -184,21 +192,35 @@ export async function startHeadless(projectPath, signal) {
     await symlink(path.join(engineSource, "node_modules"), modules, process.platform === "win32" ? "junction" : "dir");
     dependencies = modules;
 
-    const port = await reservePort();
-    signal.throwIfAborted();
     const engineEnv = {
       ...process.env,
       SCENE_BUILDER_DATA: data,
       SCENE_BUILDER_LIBRARY: path.join(data, "library.json"),
-      SCENE_BUILDER_PORT: String(port),
       SCENE_BUILDER_APP: "desktop",
       SCENE_BUILDER_VERSION: path.basename(engineSource),
     };
-    engine = launch(process.execPath, [path.join(work, engineEntry)], { cwd: work, env: engineEnv });
-    await waitFor(() => {
-      engine.assertRunning("Dinoctor engine");
-      return engine.output().split(/\r?\n/).includes(`Dinoctor: http://localhost:${port}`);
-    }, "the Dinoctor engine", signal);
+    const port = await retryEngineBind(async () => {
+      const candidate = await reservePort();
+      signal.throwIfAborted();
+      engine = launch(process.execPath, [path.join(work, engineEntry)], {
+        cwd: work, env: { ...engineEnv, SCENE_BUILDER_PORT: String(candidate) },
+      });
+      try {
+        await waitFor(() => {
+          engine.assertRunning("Dinoctor engine");
+          return engine.output().split(/\r?\n/).includes(`Dinoctor: http://localhost:${candidate}`);
+        }, "the Dinoctor engine", signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (engine.child.exitCode !== null && engine.output().includes(`Another program is using port ${candidate},`)) {
+          await stop(engine);
+          engine = undefined;
+          error.code = "EADDRINUSE";
+        }
+        throw error;
+      }
+      return candidate;
+    }, signal);
 
     browser = launch(chrome, ["--headless", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
       `--user-data-dir=${path.join(scratch, "browser")}`, `http://localhost:${port}/`], { cwd: scratch });
