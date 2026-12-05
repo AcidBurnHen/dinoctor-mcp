@@ -199,6 +199,19 @@ export async function prepareEngineWorkspace(engineSource, work, signal, links) 
   }
 }
 
+export function workerEnvironment(engineSource, data, temp) {
+  return {
+    ...process.env,
+    SCENE_BUILDER_DATA: data,
+    SCENE_BUILDER_LIBRARY: path.join(data, "library.json"),
+    SCENE_BUILDER_APP: "desktop",
+    SCENE_BUILDER_VERSION: path.basename(engineSource),
+    TMPDIR: temp,
+    TMP: temp,
+    TEMP: temp,
+  };
+}
+
 export async function startHeadless(projectPath, signal) {
   if (!["win32", "darwin"].includes(process.platform)) throw new Error("Headless Dinoctor is supported on Windows and macOS.");
   const project = await realpath(projectPath);
@@ -235,19 +248,15 @@ export async function startHeadless(projectPath, signal) {
     await lock.writeFile(`${process.pid}\n`);
     scratch = await mkdtemp(path.join(await realpath(os.tmpdir()), "dino-mcp-"));
     const work = path.join(scratch, "engine");
+    const temp = path.join(scratch, "tmp");
+    await mkdir(temp);
     // Dinoctor saves project references separately from their backing media.
     const data = path.join(path.dirname(project), `.${path.basename(project)}.dinoctor-mcp-data`);
     await mkdir(data, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
     if (!(await lstat(data)).isDirectory()) throw new Error(`Headless project data must be a regular directory: ${data}`);
     await prepareEngineWorkspace(engineSource, work, signal, linkedDirectories);
 
-    const engineEnv = {
-      ...process.env,
-      SCENE_BUILDER_DATA: data,
-      SCENE_BUILDER_LIBRARY: path.join(data, "library.json"),
-      SCENE_BUILDER_APP: "desktop",
-      SCENE_BUILDER_VERSION: path.basename(engineSource),
-    };
+    const engineEnv = workerEnvironment(engineSource, data, temp);
     const port = await retryEngineBind(async () => {
       const candidate = await reservePort();
       signal.throwIfAborted();

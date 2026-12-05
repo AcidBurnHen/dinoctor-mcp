@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { page } from "../src/connect.mjs";
-import { awaitEngineOutput, awaitStartup, browserCandidates, copyEngineDirectory, findEngine, prepareEngineWorkspace, projectArguments, retryEngineBind, windowsTaskkill } from "../src/headless.mjs";
+import { awaitEngineOutput, awaitStartup, browserCandidates, copyEngineDirectory, findEngine, prepareEngineWorkspace, projectArguments, retryEngineBind, windowsTaskkill, workerEnvironment } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -162,4 +162,13 @@ test("engine readiness requires a complete log line for the assigned port", asyn
   await startup;
   assert.equal(ready, true);
   stdout.end();
+});
+
+test("each engine and render subprocess gets its own temp directory", () => {
+  const first = workerEnvironment("/engines/0.4.10", "/projects/one", "/workers/one/tmp");
+  const second = workerEnvironment("/engines/0.4.10", "/projects/two", "/workers/two/tmp");
+  for (const key of ["TMPDIR", "TMP", "TEMP"]) {
+    assert.equal(first[key], "/workers/one/tmp");
+    assert.equal(second[key], "/workers/two/tmp");
+  }
 });
