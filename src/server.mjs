@@ -43,7 +43,7 @@ for (const t of [...TOOLS, ...ALIAS_TOOLS]) {
           if (!(await engineUp()).page) throw new Error("The headless editor disconnected. Restart this MCP connection.");
           out = { opened: false, ready: true };
         } else {
-          out = await t.run(await projectArguments(t.name, args ?? {}, worker.project));
+          out = await t.run(await projectArguments(t.name, args ?? {}, worker.project, project));
         }
       } else {
         out = await t.run(args ?? {});

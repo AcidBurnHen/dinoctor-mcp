@@ -35,6 +35,8 @@ test("selects the newest installed engine, skipping incomplete installs", async 
 test("forces saves to the assigned project and rejects other output paths", async () => {
   const file = path.resolve("assigned.dino");
   assert.deepEqual(await projectArguments("save_project", {}, file), { path: file });
+  assert.deepEqual(await projectArguments("open_project", { path: "assigned.dino" }, file), { path: file });
+  assert.deepEqual(await projectArguments("save_project", { path: "project-alias.dino" }, file, "project-alias.dino"), { path: file });
   await assert.rejects(projectArguments("save_project", { path: "other.dino" }, file), /bound to/);
   await assert.rejects(projectArguments("save_project", { name: "other" }, file), /bound to/);
   const args = { id: "shot-a" };
