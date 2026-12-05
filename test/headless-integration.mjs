@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,6 +58,13 @@ try {
   assert.equal(foreignSave.isError, true);
   assert.match(foreignSave.content[0].text, /bound to/);
 
+  const picture = path.join(scratch, "durable-media.svg");
+  await writeFile(picture, '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>');
+  await call(sessions[0].client, "upload", { path: picture, as: "media" });
+  const assetDir = path.join(scratch, ".Project A.dino.dinoctor-mcp-data", "assets");
+  const assets = (await readdir(assetDir)).sort();
+  assert.ok(assets.length > 0);
+
   await Promise.all(sessions.map(async session => {
     await call(session.client, "save_project");
     await call(session.client, "open_project", { path: session.project });
@@ -67,10 +74,11 @@ try {
   sessions[0].client = competing;
   assert.equal((await call(competing, "open_dinoctor")).ready, true);
   await verify(sessions[0]);
+  assert.deepEqual((await readdir(assetDir)).sort(), assets);
   // Send an explicit EOF so the stdio server can shut down its children before the test client exits.
   await Promise.all(clients.map(client => client.close()));
-  assert.deepEqual((await readdir(scratch)).sort(), ["Project A.dino", "Project B.dino"]);
-  console.log("Verified concurrent edits, separate saves, project locking and cleanup.");
+  assert.deepEqual((await readdir(scratch)).filter(file => file.endsWith(".dinoctor-mcp.lock")), []);
+  console.log("Verified concurrent edits, separate saves, durable media, project locking and cleanup.");
 } finally {
   await Promise.allSettled(clients.map(client => client.close()));
   await rm(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });

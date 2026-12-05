@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, cp, mkdir, mkdtemp, open, readdir, realpath, rm, stat, symlink, unlink } from "node:fs/promises";
+import { access, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, symlink, unlink } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -163,8 +163,10 @@ export async function startHeadless(projectPath, signal) {
     await lock.writeFile(`${process.pid}\n`);
     scratch = await mkdtemp(path.join(await realpath(os.tmpdir()), "dino-mcp-"));
     const work = path.join(scratch, "engine");
-    const data = path.join(scratch, "data");
-    await mkdir(data);
+    // Dinoctor saves project references separately from their backing media.
+    const data = path.join(path.dirname(project), `.${path.basename(project)}.dinoctor-mcp-data`);
+    await mkdir(data, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
+    if (!(await lstat(data)).isDirectory()) throw new Error(`Headless project data must be a regular directory: ${data}`);
     // The engine rebuilds picker files on startup. Give each worker its own working files and share its installed dependencies.
     await cp(engineSource, work, {
       recursive: true,
