@@ -5,9 +5,17 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { engineUp } from "./connect.mjs";
+import { projectArguments, startHeadless } from "./headless.mjs";
 import { ALIAS_TOOLS, TOOLS } from "./tools/index.mjs";
 
 export { TOOLS };
+
+const [, , mode, project, ...extra] = process.argv;
+const headless = mode === "--headless";
+if (headless && (!project || extra.length)) throw new Error("Usage: dinoctor-mcp --headless <existing .dino file>");
+const shutdownSignal = new AbortController();
+let headlessWorker;
 
 const server = new McpServer(
   { name: "dinoctor", version: "0.2.0" },
@@ -25,7 +33,21 @@ for (const t of [...TOOLS, ...ALIAS_TOOLS]) {
   const config = { description: t.description, inputSchema: z.looseObject(t.schema), annotations: t.annotations, ...(t.output ? { outputSchema: z.looseObject(t.output) } : {}) };
   server.registerTool(t.name, config, async (args) => {
     try {
-      const out = await t.run(args ?? {});
+      let out;
+      if (headless) {
+        headlessWorker ??= startHeadless(project, shutdownSignal.signal);
+        const worker = await headlessWorker;
+        worker.assertRunning();
+        // The worker is already running. A disconnect must not launch the normal desktop app.
+        if (t.name === "open_dinoctor") {
+          if (!(await engineUp()).page) throw new Error("The headless editor disconnected. Restart this MCP connection.");
+          out = { opened: false, ready: true };
+        } else {
+          out = await t.run(await projectArguments(t.name, args ?? {}, worker.project));
+        }
+      } else {
+        out = await t.run(args ?? {});
+      }
       if (out && Array.isArray(out.content)) return out;
       const text = { content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out ?? null, null, 1) }] };
       return t.output && out && typeof out === "object" && !Array.isArray(out) ? { ...text, structuredContent: out } : text;
@@ -47,6 +69,22 @@ if (list) {
   });
 }
 
+// The AI app closed its end. Close any worker before exiting, even if a tool is still running.
+async function shutdown() {
+  if (shutdownSignal.signal.aborted) return;
+  shutdownSignal.abort();
+  try {
+    const worker = await headlessWorker?.catch(() => undefined);
+    await worker?.close();
+  } catch (error) {
+    console.error(`Dinoctor headless cleanup: ${error.message}`);
+    process.exit(1);
+  }
+  process.exit(0);
+}
+process.stdin.once("end", shutdown);
+if (headless) {
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+}
 await server.connect(new StdioServerTransport());
-// The AI app closed its end: stop, so no server is left running (a tool may keep a timer going).
-process.stdin.on("end", () => process.exit(0));
