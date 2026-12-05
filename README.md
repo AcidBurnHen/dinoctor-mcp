@@ -126,12 +126,13 @@ Run `npm install` in the connector checkout first. With a release that includes 
 
 The first tool call that needs the editor starts the worker and opens the configured project. Use `save_project` to persist edits to that file before disconnecting. Headless workers lock their project against other headless workers, so close the file in the desktop app before editing it this way. If the connector was forcibly stopped and left a `.PROJECT.dino.dinoctor-mcp.lock` file alongside the project, check that its worker is closed before removing the lock file and reconnecting.
 
-Each project keeps headless media, app data, and default render outputs in a `.PROJECT.dino.dinoctor-mcp-data` directory beside its `.dino` file. Keep that directory with the project when moving or backing it up. Assets or custom styles that depend on the desktop app's local library may need additional setup. The launcher uses the installed engine's startup script, so check compatibility after updating Dinoctor.
+Headless projects keep media, app settings, and default render outputs in separate folders in the user's private Dinoctor `headless` directory. The default root is `%LOCALAPPDATA%/Dinoctor/headless` on Windows and `~/Library/Application Support/Dinoctor/headless` on macOS. Use Dinoctor's Collect feature to move a project with its media. An older `.PROJECT.dino.dinoctor-mcp-data` folder may contain assets worth preserving from an earlier branch version. Assets or custom styles that depend on the desktop app's local library may need additional setup. The launcher uses the installed engine's startup script, so check compatibility after updating Dinoctor.
 
 | Setting | What it does |
 | --- | --- |
 | `DINOCTOR_ENGINE` | Overrides engine discovery with the installed engine directory containing `scripts/start-engine.cjs` and `node_modules`. |
 | `DINOCTOR_CHROME` | Overrides Chrome discovery with the path to its executable. |
+| `DINOCTOR_HEADLESS_HOME` | Overrides private headless storage. Use an absolute directory accessible only to your account. |
 
 ## What the AI can do
 

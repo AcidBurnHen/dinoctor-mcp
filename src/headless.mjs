@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, symlink, unlink } from "node:fs/promises";
 import net from "node:net";
@@ -219,6 +220,29 @@ export function workerEnvironment(engineSource, data, temp) {
   };
 }
 
+function headlessDataRoot() {
+  if (process.env.DINOCTOR_HEADLESS_HOME) return process.env.DINOCTOR_HEADLESS_HOME;
+  const home = os.homedir();
+  const appData = process.platform === "win32"
+    ? process.env.LOCALAPPDATA || path.join(home, "AppData", "Local")
+    : path.join(home, "Library", "Application Support");
+  return path.join(appData, "Dinoctor", "headless");
+}
+
+export function projectDataDirectory(project, root = headlessDataRoot()) {
+  const id = createHash("sha256").update(project).digest("hex");
+  return path.join(root, id, "data");
+}
+
+async function ensurePrivateDirectory(directory) {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const info = await lstat(directory);
+  if (!info.isDirectory()) throw new Error(`Headless data must be a regular directory: ${directory}`);
+  if (process.platform !== "win32" && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0)) {
+    throw new Error(`Headless data needs an owner-only directory: ${directory}`);
+  }
+}
+
 export async function startHeadless(projectPath, signal) {
   if (!["win32", "darwin"].includes(process.platform)) throw new Error("Headless Dinoctor is supported on Windows and macOS.");
   const project = await realpath(projectPath);
@@ -257,10 +281,13 @@ export async function startHeadless(projectPath, signal) {
     const work = path.join(scratch, "engine");
     const temp = path.join(scratch, "tmp");
     await mkdir(temp);
-    // Dinoctor saves project references separately from their backing media.
-    const data = path.join(path.dirname(project), `.${path.basename(project)}.dinoctor-mcp-data`);
-    await mkdir(data, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
-    if (!(await lstat(data)).isDirectory()) throw new Error(`Headless project data must be a regular directory: ${data}`);
+    // Dinoctor stores settings and credentials as well as assets in its data directory.
+    const root = headlessDataRoot();
+    if (!path.isAbsolute(root)) throw new Error("DINOCTOR_HEADLESS_HOME must be an absolute private directory.");
+    const data = projectDataDirectory(project, root);
+    await ensurePrivateDirectory(root);
+    await ensurePrivateDirectory(path.dirname(data));
+    await ensurePrivateDirectory(data);
     await prepareEngineWorkspace(engineSource, work, signal, linkedDirectories);
 
     const engineEnv = workerEnvironment(engineSource, data, temp);

@@ -6,11 +6,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { projectDataDirectory } from "../src/headless.mjs";
 
 const fixture = process.argv[2];
 if (!fixture) throw new Error("Usage: node test/headless-integration.mjs <existing .dino file>");
 const server = fileURLToPath(new URL("../src/server.mjs", import.meta.url));
 const scratch = await mkdtemp(path.join(await realpath(os.tmpdir()), "dinoctor-integration-"));
+const privateHeadless = path.join(scratch, "private-headless");
 const clients = [];
 const transports = new WeakMap();
 
@@ -18,7 +20,7 @@ async function connect(project) {
   const client = new Client({ name: "dinoctor-headless-integration", version: "1" });
   clients.push(client);
   const transport = new StdioClientTransport({
-    command: process.execPath, args: [server, "--headless", project], env: process.env, stderr: "inherit",
+    command: process.execPath, args: [server, "--headless", project], env: { ...process.env, DINOCTOR_HEADLESS_HOME: privateHeadless }, stderr: "inherit",
   });
   transports.set(client, transport);
   await client.connect(transport);
@@ -85,7 +87,7 @@ try {
   const picture = path.join(scratch, "durable-media.svg");
   await writeFile(picture, '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>');
   await call(sessions[0].client, "upload", { path: picture, as: "media" });
-  const assetDir = path.join(scratch, ".Project A.dino.dinoctor-mcp-data", "assets");
+  const assetDir = path.join(projectDataDirectory(await realpath(sessions[0].project), privateHeadless), "assets");
   const assets = (await readdir(assetDir)).sort();
   assert.ok(assets.length > 0);
 
