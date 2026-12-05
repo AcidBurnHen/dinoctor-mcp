@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { page } from "../src/connect.mjs";
+import { createHeadlessSession } from "../src/headless-session.mjs";
 import { awaitEngineOutput, awaitStartup, browserCandidates, copyEngineDirectory, findEngine, isEngineBindConflict, prepareEngineWorkspace, projectArguments, projectSavePath, retryEngineBind, windowsTaskkill, workerEnvironment } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
@@ -198,4 +199,46 @@ test("Windows share saves use an equivalent editor-compatible spelling", () => {
   assert.equal(projectSavePath("\\\\?\\UNC\\server\\share\\folder\\assigned.dino", "win32"), formatted);
   assert.equal(projectSavePath("Z:\\folder\\assigned.dino", "win32"), "Z:\\folder\\assigned.dino");
   assert.equal(projectSavePath("/Volumes/share/assigned.dino", "darwin"), "/Volumes/share/assigned.dino");
+});
+
+test("abandoned startup releases its lock before a new request retries", async () => {
+  let starts = 0;
+  let stopping;
+  let finishCleanup;
+  const startedStopping = new Promise(resolve => { stopping = resolve; });
+  const cleanup = new Promise(resolve => { finishCleanup = resolve; });
+  const worker = { close() {} };
+  const session = createHeadlessSession(async signal => {
+    if (++starts > 1) return worker;
+    await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+    stopping();
+    await cleanup;
+    signal.throwIfAborted();
+  }, 5);
+  const abort = new AbortController();
+  const waiting = assert.rejects(session.get(abort.signal), { name: "AbortError" });
+  abort.abort();
+  await waiting;
+  await startedStopping;
+  assert.equal(session.phase, "stopping");
+  const next = session.get(new AbortController().signal);
+  assert.equal(starts, 1);
+  finishCleanup();
+  assert.equal(await next, worker);
+  assert.equal(session.phase, "ready");
+  await session.close();
+});
+
+test("cancelling one waiter preserves startup for another live request", async () => {
+  let finishStartup;
+  const worker = { close() {} };
+  const session = createHeadlessSession(() => new Promise(resolve => { finishStartup = resolve; }), 5);
+  const abort = new AbortController();
+  const cancelled = assert.rejects(session.get(abort.signal), { name: "AbortError" });
+  const waiting = session.get(new AbortController().signal);
+  abort.abort();
+  await cancelled;
+  finishStartup(worker);
+  assert.equal(await waiting, worker);
+  await session.close();
 });

@@ -6,8 +6,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { engineUp } from "./connect.mjs";
-import { connectHeadless } from "./headless-session.mjs";
-import { awaitStartup, collectProject, missingProjectMedia, projectArguments } from "./headless.mjs";
+import { connectHeadless, createHeadlessSession } from "./headless-session.mjs";
+import { collectProject, missingProjectMedia, projectArguments } from "./headless.mjs";
 import { LOCAL } from "./tools/hints.mjs";
 import { ALIAS_TOOLS, TOOLS } from "./tools/index.mjs";
 
@@ -18,8 +18,7 @@ const headless = mode === "--headless";
 if (headless && (!project || extra.length)) throw new Error("Usage: dinoctor-mcp --headless <existing .dino file>");
 const shutdownSignal = new AbortController();
 const localTools = new Set(["how_to", "directing_guide"]);
-let headlessWorker;
-let headlessReady = false;
+const session = headless ? createHeadlessSession(signal => connectHeadless(project, signal)) : undefined;
 
 const server = new McpServer(
   { name: "dinoctor", version: "0.2.0" },
@@ -46,20 +45,15 @@ for (const t of tools) {
   server.registerTool(t.name, config, async (args, { signal }) => {
     try {
       let out;
-      if (headless && t.name === "status" && !headlessReady) {
-        out = { open: false, note: headlessWorker ? "The headless editor is starting." : "This headless editor has not started yet." };
-      } else if (headless && !localTools.has(t.name)) {
+      if (session && t.name === "status" && session.phase !== "ready") {
+        const note = session.phase === "starting" ? "The headless editor is starting." :
+          session.phase === "stopping" ? "The headless editor is stopping." : "This headless editor has not started yet.";
+        out = { open: false, note };
+      } else if (session && !localTools.has(t.name)) {
         signal.throwIfAborted();
         shutdownSignal.signal.throwIfAborted();
-        const alreadyReady = headlessReady;
-        headlessWorker ??= connectHeadless(project, shutdownSignal.signal).then(worker => {
-          headlessReady = true;
-          return worker;
-        }).catch(error => {
-          headlessWorker = undefined;
-          throw error;
-        });
-        const worker = await awaitStartup(headlessWorker, signal);
+        const alreadyReady = session.phase === "ready";
+        const worker = await session.get(signal);
         worker.assertRunning();
         // The worker is already running. A disconnect must not launch the normal desktop app.
         if (t.name === "open_dinoctor") {
@@ -103,8 +97,7 @@ async function shutdown() {
   if (shutdownSignal.signal.aborted) return;
   shutdownSignal.abort();
   try {
-    const worker = await headlessWorker?.catch(() => undefined);
-    await worker?.close();
+    await session?.close();
   } catch (error) {
     console.error(`Dinoctor headless cleanup: ${error.message}`);
     process.exit(1);
