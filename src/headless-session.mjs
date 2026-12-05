@@ -95,6 +95,7 @@ export function createHeadlessSession(start, idleGrace = 1000) {
 
   return {
     get,
+    get readyWorker() { return current?.stopping ? undefined : current?.worker; },
     get phase() {
       if (!current) return "idle";
       if (current.stopping) return "stopping";

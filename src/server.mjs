@@ -45,10 +45,16 @@ for (const t of tools) {
   server.registerTool(t.name, config, async (args, { signal }) => {
     try {
       let out;
-      if (session && t.name === "status" && session.phase !== "ready") {
-        const note = session.phase === "starting" ? "The headless editor is starting." :
-          session.phase === "stopping" ? "The headless editor is stopping." : "This headless editor has not started yet.";
-        out = { open: false, note };
+      if (session && t.name === "status") {
+        const worker = session.readyWorker;
+        if (worker) {
+          worker.assertRunning();
+          out = await t.run(args ?? {});
+        } else {
+          const note = session.phase === "starting" ? "The headless editor is starting." :
+            session.phase === "stopping" ? "The headless editor is stopping." : "This headless editor has not started yet.";
+          out = { open: false, note };
+        }
       } else if (session && !localTools.has(t.name)) {
         signal.throwIfAborted();
         shutdownSignal.signal.throwIfAborted();

@@ -312,3 +312,21 @@ test("copies the selected saved style without importing shared jobs or replacing
   assert.match(await readFile(copied, "utf8"), /Private change/);
   assert.equal(await readFile(path.join(source, "manifest.json"), "utf8"), '{"id":"custom"}');
 });
+
+test("observing a ready worker does not claim an abandoned startup", async () => {
+  let finishStartup;
+  let released;
+  const stopped = new Promise(resolve => { released = resolve; });
+  const worker = { close: released };
+  const session = createHeadlessSession(() => new Promise(resolve => { finishStartup = resolve; }), 5);
+  const abort = new AbortController();
+  const stoppedWaiting = assert.rejects(session.get(abort.signal), { name: "AbortError" });
+  abort.abort();
+  await stoppedWaiting;
+  finishStartup(worker);
+  await Promise.resolve();
+  assert.equal(session.readyWorker, worker);
+  await stopped;
+  await session.close();
+  assert.equal(session.phase, "idle");
+});
