@@ -101,6 +101,38 @@ When the AI calls `open_dinoctor`, the server starts the app if it isn't open:
 
 Without the app, the server still starts and lists its tools; calls then answer that Dinoctor isn't open.
 
+## Edit multiple projects headlessly
+
+On Windows and macOS, start one MCP connection per saved `.dino` file. Each connection starts its own Dinoctor engine and headless Chrome profile, so edits to different projects can run in parallel. Install Google Chrome and open Dinoctor once to initialize its engine before using this mode.
+
+Add an entry like this to a stdio MCP client. Give each project its own entry name and use an absolute project path. On Windows, forward slashes work in JSON paths.
+
+```json
+{
+  "mcpServers": {
+    "dinoctor-project-a": {
+      "command": "node",
+      "args": ["/path/to/dinoctor-mcp/src/server.mjs", "--headless", "/path/to/Project A.dino"]
+    },
+    "dinoctor-project-b": {
+      "command": "node",
+      "args": ["/path/to/dinoctor-mcp/src/server.mjs", "--headless", "/path/to/Project B.dino"]
+    }
+  }
+}
+```
+
+Run `npm install` in the connector checkout first. With a release that includes this feature, use `npx` with `-y`, `dinoctor-mcp`, `--headless`, and the project path as arguments.
+
+The first tool call starts the worker and opens the configured project. Use `save_project` to persist edits to that file before disconnecting. Headless workers lock their project against other headless workers, so close the file in the desktop app before editing it this way. If the connector was forcibly stopped and left a `.PROJECT.dino.dinoctor-mcp.lock` file alongside the project, check that its worker is closed before removing the lock file and reconnecting.
+
+Each worker gets fresh app data. Assets or custom styles that depend on the desktop app's local library may need additional setup. The launcher uses the installed engine's startup script, so check compatibility after updating Dinoctor.
+
+| Setting | What it does |
+| --- | --- |
+| `DINOCTOR_ENGINE` | Overrides engine discovery with the installed engine directory containing `scripts/start-engine.cjs` and `node_modules`. |
+| `DINOCTOR_CHROME` | Overrides Chrome discovery with the path to its executable. |
+
 ## What the AI can do
 
 62 tools, in groups. They match Dinoctor 0.4.6; update the app (Help, Check for updates) to use the newest ones.
@@ -131,8 +163,9 @@ Open your AI app and say:
 
 ```bash
 npm install
-npm test          # starts the server and lists its tools (works without the app)
+    npm test          # checks the MCP tool list and launcher configuration without Dinoctor
 node test/list-tools.mjs status get_project   # call tools against an open Dinoctor
+    node test/headless-integration.mjs "/path/to/Project.dino"   # edits disposable copies on Windows or macOS
 ```
 
 ## License
