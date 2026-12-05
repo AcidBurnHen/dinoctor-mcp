@@ -304,6 +304,12 @@ export async function startHeadless(projectPath, signal) {
   }
 }
 
+export function projectSavePath(project, platform = process.platform) {
+  if (platform !== "win32") return project;
+  const unc = project.replace(/^\\\\\?\\UNC\\/i, "\\\\");
+  return /^\\\\(?![?.]\\)[^\\]+\\[^\\]+\\/.test(unc) ? unc.replaceAll("\\", "/") : project;
+}
+
 export async function projectArguments(tool, args, project, configuredPath = project) {
   if (tool !== "open_project" && tool !== "save_project") return args;
   // Only the configured spelling and the path resolved at startup are authorized. Do not touch the filesystem here.
@@ -315,5 +321,5 @@ export async function projectArguments(tool, args, project, configuredPath = pro
       ![project, configuredPath].some(allowed => normalize(allowed) === normalize(args.path)))) {
     throw new Error(`This headless session is bound to ${project}. Start a separate MCP connection for another project.`);
   }
-  return { ...args, path: project };
+  return { ...args, path: tool === "save_project" ? projectSavePath(project) : project };
 }

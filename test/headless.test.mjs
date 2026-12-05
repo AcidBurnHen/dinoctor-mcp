@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { page } from "../src/connect.mjs";
-import { awaitEngineOutput, awaitStartup, browserCandidates, copyEngineDirectory, findEngine, isEngineBindConflict, prepareEngineWorkspace, projectArguments, retryEngineBind, windowsTaskkill, workerEnvironment } from "../src/headless.mjs";
+import { awaitEngineOutput, awaitStartup, browserCandidates, copyEngineDirectory, findEngine, isEngineBindConflict, prepareEngineWorkspace, projectArguments, projectSavePath, retryEngineBind, windowsTaskkill, workerEnvironment } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -185,4 +185,14 @@ test("both engine bind diagnostics identify only the worker's port", () => {
   assert.equal(isEngineBindConflict("Another program is using port 37182, choose another.\n", 37182), true);
   assert.equal(isEngineBindConflict("Dinoctor is already running at http://localhost:371823\n", 37182), false);
   assert.equal(isEngineBindConflict("Dinoctor: http://localhost:37182\n", 37182), false);
+});
+
+test("Windows share saves use an equivalent editor-compatible spelling", () => {
+  const unc = "\\\\server\\share\\folder\\assigned.dino";
+  const formatted = projectSavePath(unc, "win32");
+  assert.equal(formatted, "//server/share/folder/assigned.dino");
+  assert.equal(path.win32.normalize(formatted), unc);
+  assert.equal(projectSavePath("\\\\?\\UNC\\server\\share\\folder\\assigned.dino", "win32"), formatted);
+  assert.equal(projectSavePath("Z:\\folder\\assigned.dino", "win32"), "Z:\\folder\\assigned.dino");
+  assert.equal(projectSavePath("/Volumes/share/assigned.dino", "darwin"), "/Volumes/share/assigned.dino");
 });
