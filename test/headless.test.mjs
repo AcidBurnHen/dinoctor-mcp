@@ -99,13 +99,16 @@ test("retries confirmed bind conflicts and passes through other startup failures
   assert.equal(attempts, 1);
 });
 
-test("headless reference tools work without opening a project", async t => {
+test("headless status and reference tools work without opening a project", async t => {
   const server = fileURLToPath(new URL("../src/server.mjs", import.meta.url));
   const client = new Client({ name: "dinoctor-local-tools-test", version: "1" });
   t.after(() => client.close());
   await client.connect(new StdioClientTransport({
     command: process.execPath, args: [server, "--headless", path.join(server, "missing.dino")],
   }));
+  const status = await client.callTool({ name: "status", arguments: {} });
+  assert.equal(!!status.isError, false);
+  assert.equal(status.structuredContent.open, false);
   for (const name of ["how_to", "directing_guide"]) {
     const result = await client.callTool({ name, arguments: {} });
     assert.equal(!!result.isError, false);

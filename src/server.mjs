@@ -46,7 +46,9 @@ for (const t of tools) {
   server.registerTool(t.name, config, async (args, { signal }) => {
     try {
       let out;
-      if (headless && !localTools.has(t.name)) {
+      if (headless && t.name === "status" && !headlessReady) {
+        out = { open: false, note: headlessWorker ? "The headless editor is starting." : "This headless editor has not started yet." };
+      } else if (headless && !localTools.has(t.name)) {
         signal.throwIfAborted();
         shutdownSignal.signal.throwIfAborted();
         const alreadyReady = headlessReady;

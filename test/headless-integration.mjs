@@ -83,7 +83,7 @@ try {
   await Promise.all(sessions.map(verify));
 
   const competing = await connect(sessions[0].project);
-  const lock = await competing.callTool({ name: "status", arguments: {} }, undefined, { timeout: 20_000 });
+  const lock = await competing.callTool({ name: "open_dinoctor", arguments: {} }, undefined, { timeout: 20_000 });
   assert.equal(lock.isError, true);
   assert.match(lock.content[0].text, /already holds/);
   const foreignSave = await sessions[0].client.callTool({ name: "save_project", arguments: { path: sessions[1].project } });
