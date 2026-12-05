@@ -70,6 +70,19 @@ try {
     if (result.status === "rejected") throw result.reason;
     assert.equal(result.value.ready, true);
   }
+  const content = JSON.parse(await readFile(fixture, "utf8"));
+  const customStyle = (content.project ?? content).style;
+  if (/^[a-z0-9][a-z0-9_-]*$/i.test(customStyle ?? "")) {
+    const installed = process.env.SCENE_BUILDER_HOME || path.join(os.homedir(), ".scene-builder");
+    const manifest = path.join(installed, "my-styles", customStyle, "manifest.json");
+    const info = await stat(manifest).catch(error => { if (error.code === "ENOENT") return undefined; throw error; });
+    if (info?.isFile()) {
+      const { styles } = await call(sessions[0].client, "my_styles");
+      assert.ok(styles.some(style => style.id === customStyle));
+      const library = await call(sessions[0].client, "library", { style: customStyle });
+      assert.equal(library.style, customStyle);
+    }
+  }
   for (const session of sessions) {
     const data = projectDataDirectory(await realpath(session.project), privateHeadless);
     const settings = JSON.parse(await readFile(path.join(data, "settings.json"), "utf8"));

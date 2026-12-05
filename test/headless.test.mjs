@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { page } from "../src/connect.mjs";
 import { createHeadlessSession } from "../src/headless-session.mjs";
-import { awaitEngineOutput, awaitStartup, browserCandidates, cachedEngineWorkspace, copyEngineDirectory, findEngine, isEngineBindConflict, prepareEngineWorkspace, projectArguments, projectSavePath, retryEngineBind, windowsTaskkill, workerEnvironment } from "../src/headless.mjs";
+import { awaitEngineOutput, awaitStartup, browserCandidates, cachedEngineWorkspace, copyEngineDirectory, findEngine, isEngineBindConflict, prepareEngineWorkspace, projectArguments, projectSavePath, retryEngineBind, seedProjectStyle, windowsTaskkill, workerEnvironment } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -290,4 +290,25 @@ test("thumbnail copies preserve the picker filter and remain private", async t =
   assert.equal(await readFile(path.join(thumbs, files[0]), "utf8"), files[0]);
   abort.abort();
   await assert.rejects(copyEngineDirectory(source, path.join(root, "cancelled"), abort.signal), { name: "AbortError" });
+});
+
+test("copies the selected saved style without importing shared jobs or replacing local edits", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dinoctor-style-copy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const installed = path.join(root, "installed");
+  const data = path.join(root, "project");
+  const source = path.join(installed, "my-styles", "custom");
+  await mkdir(source, { recursive: true });
+  await writeFile(path.join(source, "manifest.json"), '{"id":"custom"}');
+  await writeFile(path.join(installed, "job.json"), "an unrelated running job");
+  const { signal } = new AbortController();
+  await seedProjectStyle("custom", data, signal, installed);
+  const home = path.join(data, "style-builder");
+  const copied = path.join(home, "my-styles", "custom", "manifest.json");
+  assert.equal(await readFile(copied, "utf8"), '{"id":"custom"}');
+  assert.deepEqual(await readdir(home), ["my-styles"]);
+  await writeFile(copied, '{"id":"custom","name":"Private change"}');
+  await seedProjectStyle("custom", data, signal, installed);
+  assert.match(await readFile(copied, "utf8"), /Private change/);
+  assert.equal(await readFile(path.join(source, "manifest.json"), "utf8"), '{"id":"custom"}');
 });

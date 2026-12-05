@@ -323,6 +323,37 @@ async function savedProject(project) {
   return snapshot;
 }
 
+export async function seedProjectStyle(style, data, signal, installedHome = process.env.SCENE_BUILDER_HOME || path.join(os.homedir(), ".scene-builder")) {
+  if (typeof style !== "string" || !/^[a-z0-9][a-z0-9_-]*$/i.test(style)) return;
+  const source = path.join(installedHome, "my-styles", style);
+  const optionalStat = file => lstat(file).catch(error => { if (error.code !== "ENOENT") throw error; });
+  if (!(await optionalStat(source))?.isDirectory() || !(await optionalStat(path.join(source, "manifest.json")))?.isFile()) return;
+
+  const imports = path.join(data, "style-builder", "my-styles");
+  await ensurePrivateDirectory(path.dirname(imports));
+  await ensurePrivateDirectory(imports);
+  const destination = path.join(imports, style);
+  if (await optionalStat(destination)) return;
+  const root = await realpath(imports);
+  const staging = await mkdtemp(path.join(root, ".style-"));
+  if (path.dirname(await realpath(staging)) !== root) throw new Error("Unexpected style staging directory.");
+  const prepared = path.join(staging, "style");
+  try {
+    await cp(source, prepared, {
+      recursive: true, mode: constants.COPYFILE_FICLONE,
+      async filter(file) {
+        signal.throwIfAborted();
+        const info = await lstat(file);
+        return info.isDirectory() || info.isFile();
+      },
+    });
+    signal.throwIfAborted();
+    await rename(prepared, destination);
+  } finally {
+    await rm(staging, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+  }
+}
+
 export async function missingProjectMedia(project, signal) {
   const result = await api("POST", "/api/project/missing", { project: await savedProject(project) }, 30_000, signal);
   return result.missing.map(({ name, kind }) => ({ name, kind }));
@@ -379,6 +410,7 @@ export async function startHeadless(projectPath, signal) {
     await ensurePrivateDirectory(root);
     await ensurePrivateDirectory(path.dirname(data));
     await ensurePrivateDirectory(data);
+    await seedProjectStyle((await savedProject(project)).style, data, signal);
     const cached = await cachedEngineWorkspace(engineSource, data, signal);
     const work = cached ?? path.join(scratch, "engine");
     if (!cached) await prepareEngineWorkspace(engineSource, work, signal, linkedDirectories);
