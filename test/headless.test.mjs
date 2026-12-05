@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { browserCandidates, findEngine, projectArguments } from "../src/headless.mjs";
+import { browserCandidates, findEngine, projectArguments, windowsTaskkill } from "../src/headless.mjs";
 
 test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
   const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
@@ -41,4 +41,10 @@ test("forces saves to the assigned project and rejects other output paths", asyn
   await assert.rejects(projectArguments("save_project", { name: "other" }, file), /bound to/);
   const args = { id: "shot-a" };
   assert.equal(await projectArguments("get_shot", args, file), args);
+});
+
+test("Windows cleanup only resolves taskkill from a local system directory", () => {
+  assert.equal(windowsTaskkill("D:\\Windows"), "D:\\Windows\\System32\\taskkill.exe");
+  assert.equal(windowsTaskkill("Windows"), undefined);
+  assert.equal(windowsTaskkill("\\\\server\\share"), undefined);
 });

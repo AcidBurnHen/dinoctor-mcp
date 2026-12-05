@@ -87,13 +87,20 @@ async function waitFor(check, label, signal) {
   throw new Error(`Timed out starting ${label}.`);
 }
 
+export function windowsTaskkill(systemRoot = process.env.SystemRoot) {
+  if (!systemRoot || !/^[a-z]:[\\/]/i.test(systemRoot)) return;
+  return path.win32.join(systemRoot, "System32", "taskkill.exe");
+}
+
 async function stop(worker) {
   if (!worker?.child.pid) return;
   const { child, finished } = worker;
   const running = child.exitCode === null && child.signalCode === null;
   if (process.platform === "win32") {
     if (running) {
-      await new Promise(resolve => execFile("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 5000 }, error => {
+      const taskkill = windowsTaskkill();
+      if (!taskkill) child.kill();
+      else await new Promise(resolve => execFile(taskkill, ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 5000 }, error => {
         if (error) child.kill();
         resolve();
       }));
