@@ -36,7 +36,11 @@ for (const t of [...TOOLS, ...ALIAS_TOOLS]) {
       let out;
       if (headless) {
         signal.throwIfAborted();
-        headlessWorker ??= startHeadless(project, shutdownSignal.signal);
+        shutdownSignal.signal.throwIfAborted();
+        headlessWorker ??= startHeadless(project, shutdownSignal.signal).catch(error => {
+          headlessWorker = undefined;
+          throw error;
+        });
         const worker = await awaitStartup(headlessWorker, signal);
         worker.assertRunning();
         // The worker is already running. A disconnect must not launch the normal desktop app.

@@ -63,6 +63,10 @@ try {
     await call(session.client, "open_project", { path: session.project });
     await verify(session);
   }));
+  await sessions[0].client.close();
+  sessions[0].client = competing;
+  assert.equal((await call(competing, "open_dinoctor")).ready, true);
+  await verify(sessions[0]);
   // Send an explicit EOF so the stdio server can shut down its children before the test client exits.
   await Promise.all(clients.map(client => client.close()));
   assert.deepEqual((await readdir(scratch)).sort(), ["Project A.dino", "Project B.dino"]);
