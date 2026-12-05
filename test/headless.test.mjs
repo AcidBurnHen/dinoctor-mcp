@@ -4,6 +4,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { page } from "../src/connect.mjs";
 import { awaitStartup, browserCandidates, findEngine, projectArguments, retryEngineBind, windowsTaskkill } from "../src/headless.mjs";
 
@@ -93,4 +96,18 @@ test("retries confirmed bind conflicts and passes through other startup failures
   attempts = 0;
   await assert.rejects(retryEngineBind(async () => { attempts++; throw new Error("engine failed"); }, signal), /engine failed/);
   assert.equal(attempts, 1);
+});
+
+test("headless reference tools work without opening a project", async t => {
+  const server = fileURLToPath(new URL("../src/server.mjs", import.meta.url));
+  const client = new Client({ name: "dinoctor-local-tools-test", version: "1" });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [server, "--headless", path.join(server, "missing.dino")],
+  }));
+  for (const name of ["how_to", "directing_guide"]) {
+    const result = await client.callTool({ name, arguments: {} });
+    assert.equal(!!result.isError, false);
+    assert.match(result.content[0].text, /shot/i);
+  }
 });

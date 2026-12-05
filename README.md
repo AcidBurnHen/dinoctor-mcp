@@ -124,7 +124,7 @@ Add an entry like this to a stdio MCP client. Give each project its own entry na
 
 Run `npm install` in the connector checkout first. With a release that includes this feature, use `npx` with `-y`, `dinoctor-mcp`, `--headless`, and the project path as arguments.
 
-The first tool call starts the worker and opens the configured project. Use `save_project` to persist edits to that file before disconnecting. Headless workers lock their project against other headless workers, so close the file in the desktop app before editing it this way. If the connector was forcibly stopped and left a `.PROJECT.dino.dinoctor-mcp.lock` file alongside the project, check that its worker is closed before removing the lock file and reconnecting.
+The first tool call that needs the editor starts the worker and opens the configured project. Use `save_project` to persist edits to that file before disconnecting. Headless workers lock their project against other headless workers, so close the file in the desktop app before editing it this way. If the connector was forcibly stopped and left a `.PROJECT.dino.dinoctor-mcp.lock` file alongside the project, check that its worker is closed before removing the lock file and reconnecting.
 
 Each project keeps headless media, app data, and default render outputs in a `.PROJECT.dino.dinoctor-mcp-data` directory beside its `.dino` file. Keep that directory with the project when moving or backing it up. Assets or custom styles that depend on the desktop app's local library may need additional setup. The launcher uses the installed engine's startup script, so check compatibility after updating Dinoctor.
 

@@ -16,6 +16,7 @@ const [, , mode, project, ...extra] = process.argv;
 const headless = mode === "--headless";
 if (headless && (!project || extra.length)) throw new Error("Usage: dinoctor-mcp --headless <existing .dino file>");
 const shutdownSignal = new AbortController();
+const localTools = new Set(["how_to", "directing_guide"]);
 let headlessWorker;
 
 const server = new McpServer(
@@ -35,7 +36,7 @@ for (const t of [...TOOLS, ...ALIAS_TOOLS]) {
   server.registerTool(t.name, config, async (args, { signal }) => {
     try {
       let out;
-      if (headless) {
+      if (headless && !localTools.has(t.name)) {
         signal.throwIfAborted();
         shutdownSignal.signal.throwIfAborted();
         headlessWorker ??= connectHeadless(project, shutdownSignal.signal).catch(error => {
