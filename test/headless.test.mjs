@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { browserCandidates, findEngine, projectArguments } from "../src/headless.mjs";
+
+test("finds Chrome on macOS and Windows and honors an explicit executable", () => {
+  const macChrome = path.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
+  assert.deepEqual(browserCandidates("darwin", {}, "/Users/test"), [
+    path.join("/Applications", macChrome), path.join("/Users/test", "Applications", macChrome),
+  ]);
+  const windowRoots = ["C:/Program Files", "C:/Program Files (x86)", "C:/Users/test/AppData/Local"];
+  assert.deepEqual(browserCandidates("win32", {
+    ProgramFiles: windowRoots[0], "ProgramFiles(x86)": windowRoots[1], LOCALAPPDATA: windowRoots[2],
+  }), windowRoots.map(root => path.join(root, "Google", "Chrome", "Application", "chrome.exe")));
+  assert.deepEqual(browserCandidates("darwin", { DINOCTOR_CHROME: "/custom/chrome" }), ["/custom/chrome"]);
+});
+
+test("selects the newest installed engine, skipping incomplete installs", async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "dinoctor-discovery-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  for (const version of ["0.4.9", "0.4.10", "0.4.11"]) {
+    const root = path.join(home, "engine", version);
+    await mkdir(path.join(root, "node_modules"), { recursive: true });
+    if (version === "0.4.11") continue;
+    await mkdir(path.join(root, "scripts"));
+    await writeFile(path.join(root, "scripts", "start-engine.cjs"), "");
+  }
+  assert.equal(path.basename(await findEngine(home)), "0.4.10");
+  assert.equal(path.basename(await findEngine(home, path.join(home, "engine", "0.4.9"))), "0.4.9");
+  await assert.rejects(findEngine(home, path.join(home, "missing")), /engine was not found/);
+});
+
+test("forces saves to the assigned project and rejects other output paths", async () => {
+  const file = path.resolve("assigned.dino");
+  assert.deepEqual(await projectArguments("save_project", {}, file), { path: file });
+  await assert.rejects(projectArguments("save_project", { path: "other.dino" }, file), /bound to/);
+  await assert.rejects(projectArguments("save_project", { name: "other" }, file), /bound to/);
+  const args = { id: "shot-a" };
+  assert.equal(await projectArguments("get_shot", args, file), args);
+});

@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node test/list-tools.mjs"
+    "test": "node test/list-tools.mjs && node --test test/headless.test.mjs"
   },
   "engines": {
     "node": ">=18"
