@@ -1,9 +1,11 @@
 import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, readdir, realpath, stat } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, open, readdir, realpath, rm, stat, symlink, unlink } from "node:fs/promises";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { dataFolder, engineUp, page } from "./connect.mjs";
 
 const STARTUP_MS = 90_000;
 const engineEntry = path.join("scripts", "start-engine.cjs");
@@ -103,4 +105,87 @@ async function stop(worker) {
     }
   }
   await Promise.race([finished, delay(2000, undefined, { ref: false })]);
+}
+
+export async function startHeadless(projectPath, signal) {
+  if (!["win32", "darwin"].includes(process.platform)) throw new Error("Headless Dinoctor is supported on Windows and macOS.");
+  const project = await realpath(projectPath);
+  if (path.extname(project).toLowerCase() !== ".dino" || !(await stat(project)).isFile()) throw new Error("--headless needs an existing .dino project file.");
+  const [engineSource, chrome] = await Promise.all([
+    findEngine(dataFolder(), process.env.DINOCTOR_ENGINE),
+    firstAccessible(browserCandidates(process.platform, process.env, os.homedir()), constants.X_OK),
+  ]);
+  if (!chrome) throw new Error("Google Chrome was not found. Install Chrome, or set DINOCTOR_CHROME to its executable.");
+  signal.throwIfAborted();
+
+  const lockPath = path.join(path.dirname(project), `.${path.basename(project)}.dinoctor-mcp.lock`);
+  const lock = await open(lockPath, "wx", 0o600).catch(error => {
+    if (error.code !== "EEXIST") throw error;
+    throw new Error(`A headless session already holds ${project}. If it stopped unexpectedly, verify it is closed before removing ${lockPath}.`);
+  });
+
+  let scratch, dependencies, engine, browser;
+  async function close() {
+    try {
+      const results = await Promise.allSettled([stop(browser), stop(engine)]);
+      const error = results.find(result => result.status === "rejected");
+      if (error) throw error.reason;
+      if (dependencies) await unlink(dependencies);
+      if (scratch) await rm(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+    } finally {
+      await lock.close();
+      await unlink(lockPath);
+    }
+  }
+
+  try {
+    await lock.writeFile(`${process.pid}\n`);
+    scratch = await mkdtemp(path.join(await realpath(os.tmpdir()), "dino-mcp-"));
+    const work = path.join(scratch, "engine");
+    const data = path.join(scratch, "data");
+    await mkdir(data);
+    // The engine rebuilds picker files on startup. Give each worker its own working files and share its installed dependencies.
+    await cp(engineSource, work, {
+      recursive: true,
+      mode: constants.COPYFILE_FICLONE,
+      filter: source => !["node_modules", ".build", ".build-next"].includes(path.basename(source)),
+    });
+    const modules = path.join(work, "node_modules");
+    await symlink(path.join(engineSource, "node_modules"), modules, process.platform === "win32" ? "junction" : "dir");
+    dependencies = modules;
+
+    const port = await reservePort();
+    signal.throwIfAborted();
+    const engineEnv = {
+      ...process.env,
+      SCENE_BUILDER_DATA: data,
+      SCENE_BUILDER_LIBRARY: path.join(data, "library.json"),
+      SCENE_BUILDER_PORT: String(port),
+      SCENE_BUILDER_APP: "desktop",
+      SCENE_BUILDER_VERSION: path.basename(engineSource),
+    };
+    engine = launch(process.execPath, [path.join(work, engineEntry)], { cwd: work, env: engineEnv });
+    await waitFor(() => {
+      engine.assertRunning("Dinoctor engine");
+      return engine.output().split(/\r?\n/).includes(`Dinoctor: http://localhost:${port}`);
+    }, "the Dinoctor engine", signal);
+
+    browser = launch(chrome, ["--headless", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+      `--user-data-dir=${path.join(scratch, "browser")}`, `http://localhost:${port}/`], { cwd: scratch });
+    const assertRunning = () => {
+      engine.assertRunning("Dinoctor engine");
+      browser.assertRunning("Headless Chrome");
+    };
+    process.env.DINOCTOR_PORT = String(port);
+    await waitFor(async () => {
+      assertRunning();
+      return (await engineUp()).page;
+    }, "the headless editor", signal);
+    await page("open_project", { path: project }, 30_000);
+    signal.throwIfAborted();
+    return { project, close, assertRunning };
+  } catch (error) {
+    try { await close(); } catch (cleanupError) { console.error(`Dinoctor headless cleanup: ${cleanupError.message}`); }
+    throw error;
+  }
 }
